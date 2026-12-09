@@ -1,6 +1,4 @@
-- Changed signing to write the certificate's issuer exactly as Java writes it, so the SRI's validator reads it back as the same name whatever string types the certificate uses
-- Added the refusal of a signature that names another taxpayer's RUC (`not_the_issuers`), and `details(credential).rucs` with the RUCs a certificate names
-- Added the refusal of a voucher heavier than the 320 KB the SRI takes, before it is sent
-- Changed the User-Agent the registry and the web services see to the library's name and version
-- Fixed `read_voucher` for debit notes with a reason that no taxed base takes, and for withholdings of the older 1.0.0 format
-- Changed `configure_issuer` to issue from the head office when no establishment is given
+- Added `Reception.number_taken`, true when the SRI returns a voucher because its number is already registered under another access key
+- Updated `SimulatedSri` to return a number sent again under another access key, as the SRI does
+- Updated `issue_draft` and `check_voucher` to move a voucher whose number the SRI already has to the book's next free number, sign it again and send it, up to 10 times, keeping the draft when every number tried was taken
+- Added the record of each taken number to the book, and the `replaced` numbers and `renumbered` line to the filed voucher
