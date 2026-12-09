@@ -48,7 +48,7 @@ Python 3.11 or newer. In Claude Code, the [plugin](https://github.com/jahirxtrap
 - **Printed copy (RIDE)**: an A4 page or an 80 mm strip, with the SRI's full block of totals and the access key as a barcode (page) or a QR code (strip).
 - **Logo**: a picture, or a mark and a name drawn as vectors, set beside each other as a lockup.
 - **Labels**: the printed words are data. Spanish by default, as the SRI prints them; any file of the same shape replaces them.
-- **Simulation**: a simulated signature, SRI and registry that answer on the spot, for development and tests.
+- **Simulation**: a simulated signature, SRI and registry that answer on the spot, for development and tests; the simulated SRI also returns a number sent under a second access key, as the real one does.
 
 ---
 
@@ -118,6 +118,7 @@ if answer is not None and answer.authorized:
 - **What to keep**: `answer.record` is the authorized XML, the voucher with tax validity. Store it: `read(record)` gives the voucher back and `render` prints it whenever it is needed.
 - **Still processing**: `authorize` gives `None` while the SRI has not answered yet; ask again later with the same access key.
 - **Sent twice**: `reception.already_there` is true when the SRI already holds that access key, so its answer waits at the authorization service.
+- **Number taken**: `reception.number_taken` is true when the SRI already has that number (RUC, establishment, point, kind and sequential) under another access key, as when another system issues from the same point; nothing was kept, so number the voucher again with the next free sequential, sign it and send it.
 - **Numbering**: the establishment, the emission point and the sequential belong to the caller's system. A sequential is never reused, and a voucher sent again keeps its access key.
 - **Signed documents**: `read_voucher(document)` gives back the voucher a signed or unsigned document carries, of any kind and from any signer, a withholding of the older 1.0.0 format included. A debit note's reason that none of its taxed bases takes reads as a line at 0 %.
 - **Whose signature**: `details(credential).rucs` lists the RUCs the certificate names, in its organizationIdentifier or in its certification entity's own field, so a system can check a .p12 the moment it is uploaded.
@@ -248,6 +249,7 @@ claude mcp add --scope user eqinvoice \
 - **Drafts first**: every voucher starts as a draft with the voucher it would become and a printed preview (a PDF). Nothing reaches the SRI until the draft is issued. Credit and debit notes go against an authorized invoice of the book, and a guide's recipient can name one as what it carries. Drafts kept by 1.1 still read and issue.
 - **Issuing**: `issue_draft` numbers the draft, signs it, sends it and files it as the SRI leaves it: `authorized` (with its record and its printed copy), `refused` (with the SRI's messages) or `pending`, which `check_voucher` asks for again.
 - **Numbering**: each environment, kind, establishment and point numbers its own series, and a number is taken for good once a voucher is signed with it.
+- **A number already taken**: when the SRI already has a number under another access key, `issue_draft` and `check_voucher` move the voucher to the book's next free number, sign it again and send it, up to 10 times; the book keeps each taken number with the SRI's word (`taken.json`), and the voucher's `renumbered` line says which numbers it passed over. Past that, nothing goes out and the draft stays.
 
 <details>
 <summary><b>Tools</b></summary>
@@ -265,7 +267,7 @@ claude mcp add --scope user eqinvoice \
 | `draft_remission_guide` | A remission guide for goods on the road, to its recipients |
 | `draft_withholding` | A withholding over the purchases it stands on, by income tax, IVA or ISD |
 | `list_drafts`, `discard_draft` | The drafts waiting to be issued |
-| `issue_draft` | The approved draft numbered, signed and sent to the SRI |
+| `issue_draft` | The approved draft numbered, signed and sent to the SRI, renumbered when the SRI already has its number |
 | `list_vouchers` | Every voucher numbered in the current environment |
 | `check_voucher` | A pending voucher sent again and asked for |
 | `summarize_sales` | A period's authorized sales per IVA rate, ready for the IVA declaration, and the vouchers still pending in it |
@@ -280,7 +282,7 @@ claude mcp add --scope user eqinvoice \
 | `profile.json` | The issuer, its establishment and point, and the environment |
 | `clients/<identification>.json` | One party each |
 | `drafts/<id>.json`, `drafts/<id>.pdf` | A draft and its printed preview |
-| `vouchers/<environment>/<kind>/<number>/` | `signed.xml`, then `authorized.xml` and `printed.pdf`, or `refused.json` |
+| `vouchers/<environment>/<kind>/<number>/` | `signed.xml`, then `authorized.xml` and `printed.pdf`, or `refused.json`; `replaced.json` lists the taken numbers it passed over, and a number the SRI already had keeps only `taken.json` |
 | `brand/` | The logo of the printed copies: `mark.svg`, `name.svg` and a `.ttf`, or `logo.png`. An optional `lockup.json` (`{"name_size": 0.76}`) sizes the name or the gap for this brand |
 
 </details>

@@ -35,6 +35,9 @@ RETURNED = (
     b"</informacionAdicional><tipo>ERROR</tipo></mensaje></mensajes></comprobante></comprobantes>"
     b"</RespuestaRecepcionComprobante></ns2:validarComprobanteResponse></soap:Body></soap:Envelope>"
 )
+TAKEN = RETURNED.replace(b">43<", b">45<").replace(
+    b"CLAVE ACCESO REGISTRADA", b"SECUENCIAL REGISTRADO"
+)
 NOT_AUTHORIZED = (
     b'<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"><soap:Body>'
     b'<ns2:autorizacionComprobanteResponse xmlns:ns2="http://ec.gob.sri.ws.autorizacion">'
@@ -81,7 +84,13 @@ def test_a_returned_voucher_carries_the_sris_messages():
     reception = answering(RETURNED).send(b"<factura/>")
     assert reception.received is False
     assert reception.messages[0].identifier == "43" and reception.messages[0].kind == "ERROR"
-    assert reception.already_there is True
+    assert (reception.already_there, reception.number_taken) == (True, False)
+
+
+def test_a_number_registered_under_another_access_key_is_taken_and_not_there():
+    reception = answering(TAKEN).send(b"<factura/>")
+    assert reception.received is False and reception.messages[0].text == "SECUENCIAL REGISTRADO"
+    assert (reception.number_taken, reception.already_there) == (True, False)
 
 
 def test_a_voucher_turned_down_keeps_the_record_and_the_reasons():
@@ -124,6 +133,18 @@ def test_the_simulated_sri_authorizes_what_it_received_and_nothing_else():
     record = etree.fromstring(answer.record.encode())
     assert record.findtext("numeroAutorizacion") == voucher.access_key
     assert record.findtext("ambiente") == "PRUEBAS"
+
+
+def test_the_simulated_sri_returns_a_number_sent_again_under_another_access_key():
+    sri = SimulatedSri()
+    first, again = a_voucher(), a_voucher()
+    assert first.number == again.number and first.access_key != again.access_key
+    assert sri.send(signed(first)).received is True
+    assert sri.send(signed(first)).received is True
+    taken = sri.send(signed(again))
+    assert taken.number_taken and not taken.received
+    assert sri.authorize(again.access_key) is None
+    assert sri.authorize(first.access_key) is not None
 
 
 def _lote_vouchers() -> tuple[Voucher, Voucher]:

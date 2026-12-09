@@ -32,15 +32,17 @@ from eqinvoice import (
     VoucherInvalid,
     VoucherKind,
     Withholding,
+    access_key,
     price_line,
     simulated_credential,
     tax_on,
     withhold,
 )
+from eqinvoice.protocol import SEQUENTIAL_REGISTERED
 from eqinvoice_mcp.book import Book, NotInBook
-from eqinvoice_mcp.desk import Desk, Refused
+from eqinvoice_mcp.desk import MOST_RENUMBERINGS, Desk, NumbersTaken, Refused
 from eqinvoice_mcp.model import Standing
-from tests.builders import NOW, RUC, TRANSFER, a_taxpayer
+from tests.builders import ISSUED_ON, NOW, RUC, TRANSFER, a_taxpayer, a_voucher, signed
 
 CLIENT_RUC = "1790011224001"
 SERVICE = price_line("DEV", "Desarrollo de software", Decimal("1"), Decimal("500"), "4")
@@ -337,3 +339,85 @@ def test_a_draft_kept_by_version_1_1_still_issues(tmp_path):
     filed = desk.issue("0a1b2c3d")
     assert filed.standing == Standing.AUTHORIZED and isinstance(filed.voucher, Voucher)
     assert filed.voucher.payments == (Payment(TRANSFER, Decimal("575.00")),)
+
+
+def another_system_takes(sri: SimulatedSri, *sequentials: int) -> None:
+    for sequential in sequentials:
+        key = access_key(
+            ISSUED_ON, VoucherKind.INVOICE, RUC, Environment.TEST, "001", "100", sequential
+        )
+        held = a_voucher(point="100", sequential=sequential, access_key=key)
+        assert sri.send(signed(held)).received
+
+
+def numbered(*sequentials: int) -> tuple[str, ...]:
+    return tuple(f"001-100-{sequential:09d}" for sequential in sequentials)
+
+
+def test_a_number_another_system_took_moves_the_voucher_to_the_next_free_one(tmp_path):
+    sri = SimulatedSri()
+    another_system_takes(sri, 1)
+    desk = a_configured_desk(tmp_path, sri)
+    filed = desk.issue(desk.draft_invoice(CLIENT_RUC, (SERVICE,), TRANSFER).draft.identifier)
+    assert filed.standing == Standing.AUTHORIZED and filed.voucher.number == numbered(2)[0]
+    assert filed.replaced == numbered(1)
+    assert filed.renumbered == (
+        "The number changed to 001-100-000000002: the SRI already had 001-100-000000001 "
+        "registered under another access key"
+    )
+    taken = tmp_path / "vouchers" / "test" / "invoice" / numbered(1)[0] / "taken.json"
+    assert json.loads(taken.read_text())[0]["identifier"] == SEQUENTIAL_REGISTERED
+    with pytest.raises(NotInBook, match="under another access key"):
+        desk.check(numbered(1)[0])
+    assert [held.voucher.number for held in desk.vouchers()] == list(numbered(2))
+    assert desk.drafts() == ()
+    after = desk.issue(desk.draft_invoice(CLIENT_RUC, (SERVICE,), TRANSFER).draft.identifier)
+    assert (after.voucher.number, after.renumbered) == (numbered(3)[0], None)
+
+
+def test_several_numbers_taken_in_a_row_are_all_passed_over(tmp_path):
+    sri = SimulatedSri()
+    another_system_takes(sri, 1, 2, 3)
+    desk = a_configured_desk(tmp_path, sri)
+    filed = desk.issue(desk.draft_invoice(CLIENT_RUC, (SERVICE,), TRANSFER).draft.identifier)
+    assert filed.standing == Standing.AUTHORIZED and filed.voucher.number == numbered(4)[0]
+    assert filed.replaced == numbered(1, 2, 3)
+    assert sri.authorize(filed.voucher.access_key) is not None
+
+
+def test_past_the_most_renumberings_nothing_goes_out_and_the_draft_stays(tmp_path):
+    sri = SimulatedSri()
+    another_system_takes(sri, *range(1, MOST_RENUMBERINGS + 2))
+    desk = a_configured_desk(tmp_path, sri)
+    draft = desk.draft_invoice(CLIENT_RUC, (SERVICE,), TRANSFER).draft
+    with pytest.raises(NumbersTaken, match=f"{numbered(1)[0]} to {numbered(11)[0]}") as taken:
+        desk.issue(draft.identifier)
+    assert f"the draft {draft.identifier} is kept" in str(taken.value)
+    assert desk.vouchers() == () and [held.draft for held in desk.drafts()] == [draft]
+    filed = desk.issue(draft.identifier)
+    assert filed.standing == Standing.AUTHORIZED and filed.voucher.number == numbered(12)[0]
+
+
+def test_a_pending_voucher_whose_number_was_taken_is_renumbered_when_checked(tmp_path):
+    desk = a_configured_desk(tmp_path, Unreachable())
+    with pytest.raises(SriUnavailable):
+        desk.issue(desk.draft_invoice(CLIENT_RUC, (SERVICE,), TRANSFER).draft.identifier)
+    sri = SimulatedSri()
+    another_system_takes(sri, 1)
+    checked = a_desk(tmp_path, sri).check(numbered(1)[0])
+    assert checked.standing == Standing.AUTHORIZED and checked.replaced == numbered(1)
+    assert checked.voucher.number == numbered(2)[0]
+
+
+def test_a_pending_voucher_out_of_numbers_goes_back_to_the_drafts(tmp_path):
+    lost = a_configured_desk(tmp_path, Unreachable())
+    with pytest.raises(SriUnavailable):
+        lost.issue(lost.draft_invoice(CLIENT_RUC, (SERVICE,), TRANSFER).draft.identifier)
+    sri = SimulatedSri()
+    another_system_takes(sri, *range(1, MOST_RENUMBERINGS + 2))
+    desk = a_desk(tmp_path, sri)
+    with pytest.raises(NumbersTaken, match="is kept to issue later"):
+        desk.check(numbered(1)[0])
+    (kept,) = desk.drafts()
+    assert isinstance(kept.draft.voucher, Voucher) and kept.draft.voucher.lines == (SERVICE,)
+    assert desk.vouchers() == ()

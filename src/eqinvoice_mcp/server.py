@@ -57,7 +57,9 @@ INSTRUCTIONS = (
     "Every voucher starts as a draft that comes with a printed preview (a PDF path) to show the "
     "user. Issue a draft only after the user approves that preview: an authorized voucher cannot "
     "be deleted, only offset by a credit note. A pending voucher is asked for again with "
-    "check_voucher."
+    "check_voucher. A number the SRI already has under another access key, because another "
+    "system issues from the same point, is passed over for the next free one, and the voucher's "
+    "renumbered line tells the user so."
 )
 DEFAULT_POINT = "001"
 DEFAULT_PAYMENT_FORM = PaymentForm.WITH_FINANCIAL_SYSTEM
@@ -449,7 +451,7 @@ def discard_draft(identifier: str) -> list[Previewed]:
 
 @tool(ISSUES)
 def issue_draft(identifier: str) -> Filed:
-    """The approved draft numbered, signed and sent to the SRI; it comes back as the SRI left it."""
+    """Signs and sends the approved draft; renumbered when the SRI already has its number."""
     return _desk().issue(identifier)
 
 

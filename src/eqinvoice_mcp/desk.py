@@ -13,9 +13,11 @@ from eqinvoice import (
     BuyerKind,
     Credential,
     Environment,
+    Issuer,
     Line,
     Modified,
     PaymentForm,
+    Reception,
     Recipient,
     Reference,
     Registry,
@@ -56,14 +58,38 @@ RUC_DIGITS = 13
 CEDULA_DIGITS = 10
 DRAFT_ID_BYTES = 4
 AUTHORIZATION_WAIT_SECONDS = 3.0
+MOST_RENUMBERINGS = 10
 
 
 class Refused(ValueError):
     """The desk will not do what it was asked, and says why."""
 
 
+class NumbersTaken(Refused):
+    """The SRI held every number tried under other access keys, so nothing went out."""
+
+
 def _now() -> datetime:
     return datetime.now(UTC)
+
+
+def _sequenced(voucher: AnyVoucher, ruc: str, sequential: int, now: datetime) -> AnyVoucher:
+    """The voucher under that sequential of its own point, issued now with a fresh access key."""
+    issued_on = issue_date(now)
+    key = access_key(
+        issued_on,
+        voucher.kind,
+        ruc,
+        voucher.environment,
+        voucher.establishment,
+        voucher.point,
+        sequential,
+    )
+    return replace(voucher, access_key=key, sequential=sequential, issued_on=issued_on)
+
+
+def _kept(taken: NumbersTaken, identifier: str) -> NumbersTaken:
+    return NumbersTaken(f"{taken}; the draft {identifier} is kept to issue later")
 
 
 def _filled(voucher: AnyVoucher) -> bool:
@@ -169,25 +195,14 @@ class Desk:
     def _numbered(
         self, draft: Draft, profile: Profile, sequential: int, now: datetime
     ) -> AnyVoucher:
-        issued_on = issue_date(now)
-        return replace(
+        placed = replace(
             draft.voucher,
             environment=profile.environment,
-            access_key=access_key(
-                issued_on,
-                draft.kind,
-                profile.issuer.ruc,
-                profile.environment,
-                profile.establishment,
-                profile.point,
-                sequential,
-            ),
             establishment=profile.establishment,
             point=profile.point,
-            sequential=sequential,
             establishment_address=profile.establishment_address,
-            issued_on=issued_on,
         )
+        return _sequenced(placed, profile.issuer.ruc, sequential, now)
 
     def _upcoming(self, draft: Draft, profile: Profile, now: datetime) -> AnyVoucher:
         sequential = self._book.next_sequential(
@@ -333,7 +348,20 @@ class Desk:
         self._book.discard_draft(identifier)
         return self.drafts()
 
+    def _sealed(
+        self, voucher: AnyVoucher, issuer: Issuer, credential: Credential, now: datetime
+    ) -> bytes:
+        """The voucher signed and kept under its number, which a failed signature gives back."""
+        try:
+            document = sign_voucher(voucher, issuer, credential, now)
+        except Exception:
+            self._book.release(voucher)
+            raise
+        self._book.keep_signed(voucher, document)
+        return document
+
     def issue(self, identifier: str) -> Filed:
+        """The draft goes once its voucher is filed; one the SRI never took stays a draft."""
         draft = self._book.draft(identifier)
         profile = self._book.profile()
         credential = self._signature()
@@ -342,22 +370,54 @@ class Desk:
             profile.environment, draft.kind, profile.establishment, profile.point
         )
         voucher = self._numbered(draft, profile, sequential, now)
+        document = self._sealed(voucher, profile.issuer, credential, now)
         try:
-            document = sign_voucher(voucher, profile.issuer, credential, now)
-        except Exception:
-            self._book.release(voucher)
+            filed = self._deliver(voucher, document)
+        except NumbersTaken as taken:
+            raise _kept(taken, identifier) from taken
+        except SriUnavailable:
+            self._book.discard_draft(identifier)
             raise
-        self._book.keep_signed(voucher, document)
         self._book.discard_draft(identifier)
-        return self._deliver(voucher, document)
+        return filed
 
     def _filed(self, voucher: AnyVoucher) -> Filed:
         return self._book.filed(voucher.environment, voucher.kind, voucher.number)
+
+    def _renumbered(
+        self, sri: Sri, voucher: AnyVoucher, reception: Reception
+    ) -> tuple[AnyVoucher, Reception]:
+        """Numbered anew from the book while the SRI holds the number under another access key."""
+        issuer = self._book.profile().issuer
+        credential = self._signature()
+        replaced = list(self._book.replaced(voucher))
+        for _ in range(MOST_RENUMBERINGS):
+            self._book.keep_taken(voucher, reception.messages)
+            replaced.append(voucher.number)
+            now = self._clock()
+            sequential = self._book.reserve(
+                voucher.environment, voucher.kind, voucher.establishment, voucher.point
+            )
+            voucher = _sequenced(voucher, issuer.ruc, sequential, now)
+            document = self._sealed(voucher, issuer, credential, now)
+            self._book.keep_replaced(voucher, tuple(replaced))
+            reception = sri.send(document)
+            if not reception.number_taken:
+                return voucher, reception
+        self._book.keep_taken(voucher, reception.messages)
+        raise NumbersTaken(
+            f"The SRI already had {replaced[0]} to {voucher.number} registered under other "
+            f"access keys: another system issues {voucher.kind.value} vouchers from "
+            f"{voucher.establishment}-{voucher.point}; give this issuer an emission point of "
+            "its own"
+        )
 
     def _deliver(self, voucher: AnyVoucher, document: bytes) -> Filed:
         sri = self._sri_for(voucher.environment)
         try:
             reception = sri.send(document)
+            if reception.number_taken:
+                voucher, reception = self._renumbered(sri, voucher, reception)
             if not reception.received and not reception.already_there:
                 self._book.keep_refused(voucher, reception.messages)
                 return self._filed(voucher)
@@ -396,4 +456,8 @@ class Desk:
         filed = self._book.filed(self._book.profile().environment, kind, number)
         if filed.standing != Standing.PENDING:
             return filed
-        return self._deliver(filed.voucher, filed.signed.read_bytes())
+        try:
+            return self._deliver(filed.voucher, filed.signed.read_bytes())
+        except NumbersTaken as taken:
+            voucher = replace(filed.voucher, **unnumbered(kind, filed.voucher.issued_on))
+            raise _kept(taken, self._draft(voucher).draft.identifier) from taken

@@ -40,6 +40,16 @@ def paid(voucher: Voucher, form: PaymentForm | None) -> Voucher:
     return voucher if form is None else replace(voucher, payments=(Payment(form, voucher.total),))
 
 
+def renumbered(number: str, replaced: tuple[str, ...]) -> str | None:
+    """Why a voucher went out under a number other than the one it was first signed with."""
+    if not replaced:
+        return None
+    return (
+        f"The number changed to {number}: the SRI already had {', '.join(replaced)} "
+        "registered under another access key"
+    )
+
+
 class Standing(StrEnum):
     PENDING = "pending"
     AUTHORIZED = "authorized"
@@ -111,6 +121,8 @@ class Filed:
     authorized: Path | None
     printed: Path | None
     messages: tuple[Message, ...]
+    replaced: tuple[str, ...]
+    renumbered: str | None
 
 
 @dataclass(frozen=True)

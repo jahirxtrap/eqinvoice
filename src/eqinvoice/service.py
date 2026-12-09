@@ -24,6 +24,7 @@ from eqinvoice.protocol import (
     ENVIRONMENT_CODES,
     ENVIRONMENT_NAMES,
     HOSTS,
+    MESSAGE_ERROR,
     MOST_BATCH_BYTES,
     MOST_BATCH_VOUCHERS,
     NOT_AUTHORIZED,
@@ -32,6 +33,8 @@ from eqinvoice.protocol import (
     RECEPTION_NS,
     RECEPTION_PATH,
     RETURNED,
+    SEQUENTIAL_REGISTERED,
+    SEQUENTIAL_REGISTERED_TEXT,
     SOAP_NS,
     STILL_PROCESSING,
     USER_AGENT,
@@ -45,6 +48,10 @@ SOAP_HEADERS = {
     "SOAPAction": '""',
     "User-Agent": USER_AGENT,
 }
+NUMBERING_TAGS = tuple(
+    f"infoTributaria/{tag}"
+    for tag in ("ambiente", "ruc", "codDoc", "estab", "ptoEmi", "secuencial")
+)
 
 
 @dataclass(frozen=True)
@@ -67,6 +74,11 @@ class Reception:
             message.identifier in (ALREADY_REGISTERED, STILL_PROCESSING)
             for message in self.messages
         )
+
+    @property
+    def number_taken(self) -> bool:
+        """Returned because its number went out under another access key; nothing was kept."""
+        return any(message.identifier == SEQUENTIAL_REGISTERED for message in self.messages)
 
 
 @dataclass(frozen=True)
@@ -247,15 +259,25 @@ def _now() -> datetime:
 
 
 class SimulatedSri:
+    """An SRI on the spot: it authorizes what it receives and returns a number sent twice."""
+
     def __init__(self, clock: Callable[[], datetime] = _now) -> None:
         self._clock = clock
         self._received: dict[str, bytes] = {}
+        self._numbers: dict[tuple[str, ...], str] = {}
         self._batches: dict[str, tuple[str, ...]] = {}
 
     def send(self, document: bytes) -> Reception:
         held = etree.fromstring(document, PARSER)
         if held.tag != BATCH_ROOT:
-            self._received[_text(held, "infoTributaria/claveAcceso")] = document
+            key = _text(held, "infoTributaria/claveAcceso")
+            number = tuple(_text(held, tag) for tag in NUMBERING_TAGS)
+            if self._numbers.setdefault(number, key) != key:
+                taken = Message(
+                    SEQUENTIAL_REGISTERED, SEQUENTIAL_REGISTERED_TEXT, "", MESSAGE_ERROR
+                )
+                return Reception(received=False, messages=(taken,))
+            self._received[key] = document
             return Reception(received=True, messages=())
         inside = [(item.text or "").encode() for item in held.iterfind("comprobantes/comprobante")]
         for voucher in inside:

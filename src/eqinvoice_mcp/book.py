@@ -18,7 +18,15 @@ from eqinvoice import (
     voucher_number,
 )
 from eqinvoice.ride import ImageLogo, Logo, MarkLogo
-from eqinvoice_mcp.model import Draft, Filed, LegacyDraft, Lockup, Profile, Standing
+from eqinvoice_mcp.model import (
+    Draft,
+    Filed,
+    LegacyDraft,
+    Lockup,
+    Profile,
+    Standing,
+    renumbered,
+)
 
 PROFILE = "profile.json"
 CLIENTS = "clients"
@@ -28,6 +36,8 @@ BRAND = "brand"
 SIGNED = "signed.xml"
 AUTHORIZED = "authorized.xml"
 REFUSED = "refused.json"
+TAKEN = "taken.json"
+REPLACED = "replaced.json"
 PRINTED = "printed.pdf"
 DATA = ".json"
 PREVIEW = ".pdf"
@@ -43,6 +53,7 @@ LOCKUP = TypeAdapter(Lockup)
 CLIENT = TypeAdapter(Buyer)
 DRAFT: TypeAdapter[Draft | LegacyDraft] = TypeAdapter(Draft | LegacyDraft)
 MESSAGES = TypeAdapter(tuple[Message, ...])
+NUMBERS = TypeAdapter(tuple[str, ...])
 
 Held = TypeVar("Held")
 
@@ -177,13 +188,34 @@ class Book:
     def keep_refused(self, voucher: AnyVoucher, messages: tuple[Message, ...]) -> None:
         _write(self._folder(voucher) / REFUSED, MESSAGES.dump_json(messages, indent=INDENT))
 
+    def keep_taken(self, voucher: AnyVoucher, messages: tuple[Message, ...]) -> None:
+        """The number kept for good with the SRI's word that it was taken; its document goes."""
+        folder = self._folder(voucher)
+        _write(folder / TAKEN, MESSAGES.dump_json(messages, indent=INDENT))
+        (folder / SIGNED).unlink(missing_ok=True)
+
+    def keep_replaced(self, voucher: AnyVoucher, numbers: tuple[str, ...]) -> None:
+        _write(self._folder(voucher) / REPLACED, NUMBERS.dump_json(numbers, indent=INDENT))
+
+    def replaced(self, voucher: AnyVoucher) -> tuple[str, ...]:
+        """The numbers the SRI held as taken before this voucher went out under its own."""
+        held = self._folder(voucher) / REPLACED
+        return NUMBERS.validate_json(held.read_bytes()) if held.is_file() else ()
+
     def filed(self, environment: Environment, kind: VoucherKind, number: str) -> Filed:
         folder = self._shelf(environment, kind) / number
         signed, authorized, refused, printed = (
             folder / name for name in (SIGNED, AUTHORIZED, REFUSED, PRINTED)
         )
+        if (folder / TAKEN).is_file():
+            raise NotInBook(
+                f"The SRI already had {kind.value} {number} under another access key; "
+                "nothing went out with it"
+            )
         if not signed.is_file():
             raise NotInBook(f"No {kind.value} {number} in the {environment.value} environment")
+        voucher = read_voucher(signed.read_bytes())
+        replaced = self.replaced(voucher)
         standing = (
             Standing.AUTHORIZED
             if authorized.is_file()
@@ -192,12 +224,14 @@ class Book:
             else Standing.PENDING
         )
         return Filed(
-            voucher=read_voucher(signed.read_bytes()),
+            voucher=voucher,
             standing=standing,
             signed=signed,
             authorized=authorized if authorized.is_file() else None,
             printed=printed if printed.is_file() else None,
             messages=MESSAGES.validate_json(refused.read_bytes()) if refused.is_file() else (),
+            replaced=replaced,
+            renumbered=renumbered(number, replaced),
         )
 
     def vouchers(self, environment: Environment) -> tuple[Filed, ...]:
