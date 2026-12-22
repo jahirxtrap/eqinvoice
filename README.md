@@ -30,7 +30,7 @@ pip install eqinvoice           # the library
 pip install "eqinvoice[mcp]"    # with the MCP server
 ```
 
-Python 3.11 or newer. In Claude Code, the [plugin](https://github.com/jahirxtrap/eqinvoice#claude-code-plugin) installs everything in one step.
+Python 3.11 or newer on Linux, macOS or Windows, for x86-64 and ARM. The library and the server are written in Rust and bring everything they need: installing them pulls in no other package. In Claude Code, the [plugin](https://github.com/jahirxtrap/eqinvoice#claude-code-plugin) installs everything in one step.
 
 ## Capabilities
 
@@ -186,6 +186,21 @@ sequential belong to lotes only. The SRI must have authorized the issuer to send
 - **`VoucherInvalid`**: the voucher breaks the SRI's schema (the message names every reason), weighs more than the 320 KB the SRI takes, or the record holds no voucher. Fix the data; sending it would only be returned.
 - **`CredentialRefused`**: the signature cannot sign. `problem` says why: `missing`, `unreadable` (wrong password or not a .p12), `out_of_date`, `not_for_signing` (no certificate in it carries the digitalSignature key usage) or `not_the_issuers` (the certificate names RUCs and none is the issuer's; one that names none is left to the SRI).
 - **Turned down**: `answer.authorized` is false and `answer.messages` carry the SRI's codes and texts, as it wrote them.
+- **`ValueError`** from `render` or `read_labels`: a logo, its typeface or a labels file does not read or cannot be drawn, and the message names the file.
+
+</details>
+
+<details>
+<summary><b>Coming from 1.x</b></summary>
+
+The names, the types and what each function does are those of 1.2. What changed:
+
+- **Two modules**: everything is imported from `eqinvoice` and `eqinvoice.ride`. `from eqinvoice.access_key import check_digit` becomes `from eqinvoice import check_digit`.
+- **Documents are bytes**: `build` gives the unsigned XML as bytes and `sign` takes it so; neither handles lxml elements any more.
+- **`Credential`**: `certificate` is the certificate in DER, and the key stays inside.
+- **Web services and registry**: `SriWebServices(environment, timeout=30, host=None)` and `SriRegistry(timeout=30, host=None)`. `host` points them at another address, such as a test server's; `verify` and `transport` are gone. They check the server against Mozilla's certificates, or those of the file `SSL_CERT_FILE` names, and go through the proxy `HTTPS_PROXY` names.
+- **Logos**: `Logo` is `ImageLogo` or `MarkLogo`; a class with its own `flowable` is not drawn.
+- **Errors**: an XML, a date or an amount that does not read raises `VoucherInvalid`.
 
 </details>
 
@@ -200,7 +215,7 @@ if taxpayer is not None and taxpayer.active:
 ```
 
 - **Nobody holds it**: `find` gives `None`. A registry that cannot be reached raises `SriUnavailable`.
-- **Who asks**: the registry and the web services see the library by name, `eqinvoice/<version> (+its homepage)`, as the User-Agent.
+- **Who asks**: the registry and the web services see the library by name, `eqinvoice/<version> (+its repository)`, as the User-Agent.
 - **The issuer**: `taxpayer.issuer()` names the head office address the registry lists. A withholding agent or a special taxpayer passes its resolution or number (`withholding_agent=`, `special_taxpayer=`), which the registry does not publish.
 
 ### Logo
@@ -213,7 +228,7 @@ On the A4 page the logo goes above the issuer's box, in colour. On the strip it 
 
 ### Labels
 
-`default_labels()` holds the Spanish words the SRI prints. To change them, copy `src/eqinvoice/labels/es.json`, edit the values and pass `labels=read_labels(Path("labels.json"))` to `render`. The keys stay as they are.
+`default_labels()` holds the Spanish words the SRI prints. To change them, copy `crates/eqinvoice/labels/es.json`, edit the values and pass `labels=read_labels(Path("labels.json"))` to `render`. The keys stay as they are.
 
 ---
 
@@ -230,7 +245,7 @@ claude plugin marketplace add jahirxtrap/eqinvoice
 claude plugin install eqinvoice@eqinvoice
 ```
 
-On enabling it, Claude Code asks for the book folder, the .p12 signature and its password; the password goes to the system's secure storage. The plugin starts the [MCP server](https://github.com/jahirxtrap/eqinvoice#mcp-server) with `uvx` from PyPI (it needs [uv](https://docs.astral.sh/uv/)): the first start installs it, later ones take a couple of seconds. Its tools show up as `mcp__plugin_eqinvoice_eqinvoice__*`.
+On enabling it, Claude Code asks for the book folder, the .p12 signature and its password; the password goes to the system's secure storage. The plugin starts the [MCP server](https://github.com/jahirxtrap/eqinvoice#mcp-server) as a single binary: the first start fetches the one for your system from the version's release and checks it against its `SHA256SUMS`, and later ones are immediate. It needs [uv](https://docs.astral.sh/uv/), which runs that launcher. Its tools show up as `mcp__plugin_eqinvoice_eqinvoice__*`.
 
 ## MCP server
 
@@ -303,16 +318,24 @@ claude mcp add --scope user eqinvoice \
 ## Development
 
 ```bash
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace --exclude eqinvoice-python
+
 python3.11 -m venv .venv
-.venv/bin/pip install -e ".[dev]"
-.venv/bin/ruff check src tests scripts
-.venv/bin/ruff format --check src tests scripts
+.venv/bin/pip install "maturin>=1.16,<2"
+.venv/bin/maturin build --profile dev --out dist
+.venv/bin/pip install --force-reinstall "$(ls "$PWD"/dist/*.whl)[dev]"
+.venv/bin/ruff check crates/python/stubs plugin tests scripts
+.venv/bin/ruff format --check crates/python/stubs plugin tests scripts
 .venv/bin/mypy
+.venv/bin/stubtest eqinvoice --allowlist crates/python/stubs-allowlist.txt
 .venv/bin/pytest
 claude plugin validate . && claude plugin validate plugin
 ```
 
-Two scripts drive the live services:
+The library is the crate `crates/eqinvoice`, the MCP server `crates/mcp` and the Python module
+`crates/python`. Two scripts drive the live services:
 
 ```bash
 EQINVOICE_P12=signature.p12 EQINVOICE_P12_PASSWORD=... \
@@ -323,7 +346,7 @@ EQINVOICE_P12=signature.p12 EQINVOICE_P12_PASSWORD=... \
 - **`smoke_sri.py`**: a real round trip against the SRI's test environment. It signs each kind asked for (an `invoice` of $1.00 to a final consumer when none is), sends it, waits for the authorization, reads it back and prints both layouts; `lote` sends two invoices at once. It pauses between calls so as not to flood the SRI. `setup.json` holds `issuer` (the `Issuer` fields), `establishment`, `point` and `establishment_address`; the other kinds also take `party`, `supplier` and `carrier` (`kind`, `identification`, `name`, `address`), `plate`, `purchase` (the number of a purchase to withhold on) and `invoice` (an authorized invoice's `number`, `issued_on` and `access_key`). Use an emission point no other system numbers with.
 - **`smoke_registry.py`**: a RUC looked up in the SRI's live registry, with its establishments and the issuer it would be.
 
-A tag (`1.2.0`) publishes that version to PyPI and opens its release with `CHANGELOG.md`. The version lives in `pyproject.toml` and, the same, in the plugin's manifest, its marketplace entry and the package its `.mcp.json` launches; `tests/test_plugin.py` keeps them in agreement.
+A tag (`2.0.0`) builds the wheels of every system, publishes them to PyPI and opens the release with `CHANGELOG.md`, the server's binaries and their `SHA256SUMS`. The version lives in `Cargo.toml` and, the same, in the plugin's manifest and its marketplace entry; `tests/test_plugin.py` keeps them in agreement.
 
 ## License
 

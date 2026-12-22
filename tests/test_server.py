@@ -1,0 +1,108 @@
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from collections.abc import Iterator
+from importlib import metadata
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+SCRIPT = Path(sys.executable).with_name("eqinvoice-mcp")
+SIGNATURE = Path(__file__).parent.parent / "crates/eqinvoice/tests/fixtures/two-keys.p12"
+TOOLS = {
+    "check_voucher",
+    "configure_issuer",
+    "discard_draft",
+    "draft_credit_note",
+    "draft_debit_note",
+    "draft_invoice",
+    "draft_purchase_settlement",
+    "draft_remission_guide",
+    "draft_withholding",
+    "forget_client",
+    "issue_draft",
+    "list_clients",
+    "list_drafts",
+    "list_vouchers",
+    "look_up_taxpayer",
+    "register_client",
+    "show_issuer",
+    "summarize_sales",
+}
+
+
+class Client:
+    def __init__(self, server: subprocess.Popen[str]) -> None:
+        self.server = server
+        self.asked = 0
+
+    def tell(self, message: dict[str, Any]) -> None:
+        assert self.server.stdin is not None
+        self.server.stdin.write(json.dumps({"jsonrpc": "2.0", **message}) + "\n")
+        self.server.stdin.flush()
+
+    def ask(self, method: str, **params: Any) -> dict[str, Any]:
+        self.asked += 1
+        self.tell({"id": self.asked, "method": method, "params": params})
+        assert self.server.stdout is not None
+        answer = json.loads(self.server.stdout.readline())
+        assert answer["id"] == self.asked
+        return answer["result"]
+
+    def call(self, tool: str, **arguments: Any) -> dict[str, Any]:
+        return self.ask("tools/call", name=tool, arguments=arguments)
+
+
+@pytest.fixture
+def client(tmp_path) -> Iterator[Client]:
+    settings = {
+        "EQINVOICE_BOOK": str(tmp_path / "book"),
+        "EQINVOICE_P12": str(SIGNATURE),
+        "EQINVOICE_P12_PASSWORD": "fixture-password",
+    }
+    with subprocess.Popen(
+        [SCRIPT],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        env={**os.environ, **settings},
+    ) as server:
+        client = Client(server)
+        hello = client.ask(
+            "initialize",
+            protocolVersion="2025-06-18",
+            capabilities={},
+            clientInfo={"name": "tests", "version": "1"},
+        )
+        assert hello["serverInfo"]["version"] == metadata.version("eqinvoice")
+        client.tell({"method": "notifications/initialized"})
+        yield client
+        assert server.stdin is not None
+        server.stdin.close()
+        assert server.wait(timeout=10) == 0
+
+
+def test_the_package_serves_every_tool_with_its_shape(client):
+    tools = {tool["name"]: tool for tool in client.ask("tools/list")["tools"]}
+    assert set(tools) == TOOLS
+    for tool in tools.values():
+        assert tool["description"] and tool["outputSchema"]["type"] == "object"
+        assert "properties" in tool["inputSchema"]
+    assert tools["issue_draft"]["annotations"]["destructiveHint"] is True
+    assert tools["list_clients"]["annotations"]["readOnlyHint"] is True
+
+
+def test_a_client_is_kept_and_a_refusal_says_why(client):
+    kept = client.call("register_client", identification="1104680135", name="Ana Perez")
+    assert kept["structuredContent"]["kind"] == "cedula"
+    listed = client.call("list_clients")
+    assert listed["structuredContent"]["result"] == [kept["structuredContent"]]
+    refused = client.call("show_issuer")
+    assert refused["isError"] and "configure it first" in refused["content"][0]["text"]
+    unread = client.call("summarize_sales", since="ayer", until="2026-12-01")
+    assert unread["isError"] and unread["content"][0]["text"].startswith("since ")

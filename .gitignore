@@ -7,3 +7,5 @@ __pycache__/
 build/
 dist/
 out/
+/plugin/bin/
+/target/

@@ -1,0 +1,3 @@
+eqinvoice\.eqinvoice
+eqinvoice(\.ride)?\.__all__
+eqinvoice\.(Sri|BatchSri|Registry)\.[a-z_]+

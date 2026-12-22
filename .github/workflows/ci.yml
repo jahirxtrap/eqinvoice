@@ -15,9 +15,124 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  checks:
+  build:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-pc-windows-msvc, os: windows-latest, test: true, server: true }
+          - { target: aarch64-pc-windows-msvc, os: windows-latest, server: true }
+          - { target: x86_64-apple-darwin, os: macos-latest, server: true }
+          - { target: aarch64-apple-darwin, os: macos-latest, test: true, server: true }
+          - { target: x86_64-unknown-linux-musl, os: ubuntu-latest, linux: musllinux_1_2, test: true, server: true }
+          - { target: aarch64-unknown-linux-musl, os: ubuntu-24.04-arm, linux: musllinux_1_2, test: true, server: true }
+          - { target: x86_64-unknown-linux-gnu, os: ubuntu-latest, linux: '2_28', lint: true }
+          - { target: aarch64-unknown-linux-gnu, os: ubuntu-24.04-arm, linux: '2_28' }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
+        with:
+          toolchain: stable
+          targets: ${{ matrix.target }}
+          components: rustfmt, clippy
+
+      - name: Install musl
+        if: contains(matrix.target, 'linux-musl')
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          key: ${{ matrix.target }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Format and lint
+        if: matrix.lint
+        run: |
+          cargo fmt --all --check
+          cargo clippy --locked --workspace --all-targets --target ${{ matrix.target }} -- -D warnings
+
+      - name: Test
+        if: matrix.test
+        env: &musl
+          CC_x86_64_unknown_linux_musl: musl-gcc
+          CC_aarch64_unknown_linux_musl: musl-gcc
+        run: cargo test --locked --workspace --exclude eqinvoice-python --target ${{ matrix.target }}
+
+      - name: Build the server
+        if: matrix.server
+        env: *musl
+        run: |
+          cargo build --locked --release --package eqinvoice-mcp --target ${{ matrix.target }}
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          suffix=""
+          if [ "$RUNNER_OS" = Windows ]; then suffix=".exe"; fi
+          mkdir server
+          cp "target/${{ matrix.target }}/release/eqinvoice-mcp${suffix}" "server/eqinvoice-mcp-${version}-${{ matrix.target }}${suffix}"
+
+      - name: Build the wheel
+        uses: PyO3/maturin-action@v1
+        with:
+          target: ${{ matrix.target }}
+          manylinux: ${{ matrix.linux }}
+          args: --release --locked --out wheels
+
+      - name: Own what the container built
+        if: matrix.linux
+        run: sudo chown -R "$USER" target wheels
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wheel-${{ matrix.target }}
+          path: wheels/*
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v7
+        if: matrix.server
+        with:
+          name: server-${{ matrix.target }}
+          path: server/*
+          if-no-files-found: error
+
+  sdist:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: PyO3/maturin-action@v1
+        with:
+          command: sdist
+          args: --out wheels
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wheel-sdist
+          path: wheels/*
+          if-no-files-found: error
+
+  python:
+    name: python on ${{ matrix.target }}
+    needs: build
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-unknown-linux-gnu, os: ubuntu-latest, lint: true }
+          - { target: aarch64-unknown-linux-gnu, os: ubuntu-24.04-arm }
+          - { target: x86_64-pc-windows-msvc, os: windows-latest }
+          - { target: aarch64-apple-darwin, os: macos-latest }
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v7
 
@@ -25,12 +140,26 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Lint, format, types and tests
+      - uses: actions/download-artifact@v8
+        with:
+          name: wheel-${{ matrix.target }}
+          path: dist
+
+      - name: Install the wheel
         run: |
-          uv run --extra dev ruff check src tests scripts
-          uv run --extra dev ruff format --check src tests scripts
-          uv run --extra dev mypy
-          uv run --extra dev pytest
+          uv venv --clear
+          uv pip install "./$(ls dist/*.whl)[dev]"
+
+      - name: Lint, format and types
+        if: matrix.lint
+        run: |
+          uv run --no-project ruff check crates/python/stubs plugin tests scripts
+          uv run --no-project ruff format --check crates/python/stubs plugin tests scripts
+          uv run --no-project mypy
+          uv run --no-project stubtest eqinvoice --allowlist crates/python/stubs-allowlist.txt
+
+      - name: Tests
+        run: uv run --no-project pytest
 
   plugin:
     runs-on: ubuntu-latest

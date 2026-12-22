@@ -1,0 +1,21 @@
+[package]
+name = "eqinvoice-python"
+description = "The eqinvoice library as a Python module."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+name = "eqinvoice_python"
+crate-type = ["cdylib"]
+doc = false
+
+[dependencies]
+eqinvoice.workspace = true
+eqinvoice-mcp.workspace = true
+jiff.workspace = true
+pyo3 = { version = "0.30", features = ["abi3-py311"] }
+serde_json.workspace = true
