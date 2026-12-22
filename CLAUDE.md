@@ -89,8 +89,8 @@ plugin/           .claude-plugin/plugin.json (with its userConfig), .mcp.json, l
 tests/            the Python module, the packaged server and the plugin
 scripts/          smoke_sri.py and smoke_registry.py, the live round trips
 .github/          ci.yml (each system's wheel and binary built and tested, and the plugin validated;
-                  master keeps the Rust cache), release.yml (what CI built of the tagged commit, to
-                  PyPI and the release), assets/
+                  master keeps the Rust cache a tag starts from), release.yml (the same run, then PyPI
+                  and the release), assets/
 ```
 
 ## Version contract
@@ -102,9 +102,9 @@ manifest and the marketplace, and its `assets/icon.svg` is the server's `icon.sv
 
 A release is one commit named `v<x.y.z>` that bumps those three (and `Cargo.lock`) and replaces
 `CHANGELOG.md` (no headers, versions or dates; one bullet per change, as what a user sees). Its tag
-is unprefixed (`2.0.0`), pushed with `master`: `release.yml` waits for the CI of that commit and
-builds nothing again. It publishes those wheels to PyPI through trusted publishing, skipping what
-PyPI already has, and opens the GitHub release with `CHANGELOG.md`, the server's binaries and their
+is unprefixed (`2.0.0`), pushed once `master` is green so it starts from its cache: `release.yml`
+runs `ci.yml`, publishes the wheels it built to PyPI through trusted publishing, skipping what PyPI
+already has, and opens the GitHub release with `CHANGELOG.md`, the server's binaries and their
 `SHA256SUMS`, which `launch.py` fetches.
 
 ## Development
