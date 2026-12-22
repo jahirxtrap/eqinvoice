@@ -1,4 +1,10 @@
-- Added `Reception.number_taken`, true when the SRI returns a voucher because its number is already registered under another access key
-- Updated `SimulatedSri` to return a number sent again under another access key, as the SRI does
-- Updated `issue_draft` and `check_voucher` to move a voucher whose number the SRI already has to the book's next free number, sign it again and send it, up to 10 times, keeping the draft when every number tried was taken
-- Added the record of each taken number to the book, and the `replaced` numbers and `renumbered` line to the filed voucher
+- Updated the library and the MCP server to Rust, with the names, the types and the results of 1.2 and no other package to install
+- Updated the Claude Code plugin to start the server as a single binary, fetched from the release and checked against its `SHA256SUMS` the first time
+- Added wheels for Linux (glibc and musl), macOS and Windows, on x86-64 and ARM
+- Updated `build` to give the unsigned XML as bytes, and `sign` to take it so
+- Updated `Credential` to hold its key inside and give its `certificate` in DER
+- Added `host` to `SriWebServices` and `SriRegistry`, in place of `verify` and `transport`
+- Updated an XML, a date or an amount that does not read to raise `VoucherInvalid`
+- Removed the inner modules: everything is imported from `eqinvoice` and `eqinvoice.ride`
+- Updated the refusal of a .p12 that does not open to say whether its password is wrong or the file is no .p12
+- Fixed an empty message after each message the SRI returns a voucher with
