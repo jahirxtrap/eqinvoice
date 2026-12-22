@@ -15,6 +15,9 @@ on:
       - scripts/**
       - .github/workflows/**
   workflow_call:
+    outputs:
+      built:
+        value: ${{ jobs.plan.outputs.built }}
   workflow_dispatch:
 
 permissions:
@@ -25,7 +28,34 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      checks: read
+    outputs:
+      built: ${{ steps.earlier.outputs.run }}
+    steps:
+      - name: Find an earlier run that built this commit
+        id: earlier
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          runs=$(gh api "repos/{owner}/{repo}/actions/runs?head_sha=$GITHUB_SHA&per_page=100" \
+            --jq "[.workflow_runs[] | select(.event == \"push\" or .event == \"workflow_dispatch\") | .id | select(. < $GITHUB_RUN_ID)] | sort | .[]")
+          for run in $runs; do
+            gh run watch "$run" --interval 30 --exit-status > /dev/null || continue
+            kept=$(gh api "repos/{owner}/{repo}/actions/runs/$run/artifacts" --jq '[.artifacts[] | select(.expired | not)] | length')
+            [ "$kept" -gt 0 ] || continue
+            echo "run=$run" >> "$GITHUB_OUTPUT"
+            break
+          done
+
   build:
+    needs: plan
+    if: needs.plan.outputs.built == '' || github.ref == 'refs/heads/master'
     name: ${{ matrix.target }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
@@ -53,30 +83,40 @@ jobs:
           targets: ${{ matrix.target }}
           components: rustfmt, clippy
 
+      - name: Look up the Rust cache
+        id: rust
+        if: needs.plan.outputs.built
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          key: ${{ matrix.target }}
+          lookup-only: true
+          save-if: false
+
       - name: Install musl
-        if: contains(matrix.target, 'linux-musl')
+        if: contains(matrix.target, 'linux-musl') && steps.rust.outputs.cache-hit != 'true'
         run: sudo apt-get update && sudo apt-get install -y musl-tools
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        if: steps.rust.outputs.cache-hit != 'true'
         with:
           key: ${{ matrix.target }}
           save-if: ${{ github.ref == 'refs/heads/master' }}
 
       - name: Format and lint
-        if: matrix.lint
+        if: matrix.lint && steps.rust.outputs.cache-hit != 'true'
         run: |
           cargo fmt --all --check
           cargo clippy --locked --workspace --all-targets --target ${{ matrix.target }} -- -D warnings
 
       - name: Test
-        if: matrix.test
+        if: matrix.test && steps.rust.outputs.cache-hit != 'true'
         env: &musl
           CC_x86_64_unknown_linux_musl: musl-gcc
           CC_aarch64_unknown_linux_musl: musl-gcc
         run: cargo test --locked --workspace --exclude eqinvoice-python --target ${{ matrix.target }}
 
       - name: Build the server
-        if: matrix.server
+        if: matrix.server && steps.rust.outputs.cache-hit != 'true'
         env: *musl
         run: |
           cargo build --locked --release --package eqinvoice-mcp --target ${{ matrix.target }}
@@ -87,6 +127,7 @@ jobs:
           cp "target/${{ matrix.target }}/release/eqinvoice-mcp${suffix}" "server/eqinvoice-mcp-${version}-${{ matrix.target }}${suffix}"
 
       - name: Build the wheel
+        if: steps.rust.outputs.cache-hit != 'true'
         uses: PyO3/maturin-action@v1
         with:
           target: ${{ matrix.target }}
@@ -94,23 +135,26 @@ jobs:
           args: --release --locked --out wheels
 
       - name: Own what the container built
-        if: matrix.linux
+        if: matrix.linux && steps.rust.outputs.cache-hit != 'true'
         run: sudo chown -R "$USER" target wheels
 
       - uses: actions/upload-artifact@v7
+        if: needs.plan.outputs.built == ''
         with:
           name: wheel-${{ matrix.target }}
           path: wheels/*
           if-no-files-found: error
 
       - uses: actions/upload-artifact@v7
-        if: matrix.server
+        if: matrix.server && needs.plan.outputs.built == ''
         with:
           name: server-${{ matrix.target }}
           path: server/*
           if-no-files-found: error
 
   sdist:
+    needs: plan
+    if: needs.plan.outputs.built == ''
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -129,7 +173,8 @@ jobs:
 
   python:
     name: python on ${{ matrix.target }}
-    needs: build
+    needs: [plan, build]
+    if: needs.plan.outputs.built == ''
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
@@ -172,6 +217,8 @@ jobs:
         run: uv run --no-project pytest
 
   plugin:
+    needs: plan
+    if: needs.plan.outputs.built == ''
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:

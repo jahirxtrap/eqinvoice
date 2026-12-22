@@ -9,12 +9,18 @@ permissions:
 
 jobs:
   checks:
+    permissions:
+      actions: read
+      checks: read
+      contents: read
     uses: ./.github/workflows/ci.yml
 
   pypi:
     needs: checks
+    if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-latest
     permissions:
+      actions: read
       contents: read
       id-token: write
     steps:
@@ -28,6 +34,8 @@ jobs:
           pattern: wheel-*
           path: dist
           merge-multiple: true
+          run-id: ${{ needs.checks.outputs.built || github.run_id }}
+          github-token: ${{ github.token }}
 
       - uses: astral-sh/setup-uv@v10.3.3
 
@@ -35,9 +43,11 @@ jobs:
         run: uv publish --trusted-publishing always --check-url https://pypi.org/simple/eqinvoice/
 
   release:
-    needs: pypi
+    needs: [checks, pypi]
+    if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-latest
     permissions:
+      actions: read
       contents: write
     steps:
       - uses: actions/checkout@v7
@@ -47,6 +57,8 @@ jobs:
           pattern: server-*
           path: servers
           merge-multiple: true
+          run-id: ${{ needs.checks.outputs.built || github.run_id }}
+          github-token: ${{ github.token }}
 
       - name: Sum up the servers
         run: cd servers && sha256sum -- * > SHA256SUMS && cat SHA256SUMS

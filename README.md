@@ -346,7 +346,7 @@ EQINVOICE_P12=signature.p12 EQINVOICE_P12_PASSWORD=... \
 - **`smoke_sri.py`**: a real round trip against the SRI's test environment. It signs each kind asked for (an `invoice` of $1.00 to a final consumer when none is), sends it, waits for the authorization, reads it back and prints both layouts; `lote` sends two invoices at once. It pauses between calls so as not to flood the SRI. `setup.json` holds `issuer` (the `Issuer` fields), `establishment`, `point` and `establishment_address`; the other kinds also take `party`, `supplier` and `carrier` (`kind`, `identification`, `name`, `address`), `plate`, `purchase` (the number of a purchase to withhold on) and `invoice` (an authorized invoice's `number`, `issued_on` and `access_key`). Use an emission point no other system numbers with.
 - **`smoke_registry.py`**: a RUC looked up in the SRI's live registry, with its establishments and the issuer it would be.
 
-A tag (`2.0.0`) builds the wheels of every system, publishes them to PyPI and opens the release with `CHANGELOG.md`, the server's binaries and their `SHA256SUMS`. The version lives in `Cargo.toml` and, the same, in the plugin's manifest and its marketplace entry; `tests/test_plugin.py` keeps them in agreement.
+A tag (`2.0.0`) publishes the wheels of every system to PyPI, taking what an earlier run built of its commit or building it, and opens the release with `CHANGELOG.md`, the server's binaries and their `SHA256SUMS`. The version lives in `Cargo.toml` and, the same, in the plugin's manifest and its marketplace entry; `tests/test_plugin.py` keeps them in agreement.
 
 ## License
 
