@@ -67,6 +67,17 @@ pub struct Profile {
     pub establishment_address: String,
 }
 
+/// Fields of a voucher's additional information, by name and value.
+pub type Extra = Vec<(String, String)>;
+
+/// A field the book adds to every new draft of its kinds.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct StandingField {
+    pub name: String,
+    pub value: String,
+    pub kinds: Vec<VoucherKind>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Draft {
     pub identifier: String,

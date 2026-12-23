@@ -450,24 +450,31 @@ impl Sheet<'_> {
         Some(Table::boxed(rows, parted(width, PAYMENT_SHARES)).divided(last))
     }
 
-    fn foot(&self, width: f64) -> Table {
+    /// The extra fields and the payments beside the totals; fields no page holds so go below.
+    fn foot(&self, width: f64) -> Vec<Block> {
         let side = (width - GAP) * FOOT_SHARE;
         let rest = width - GAP - side;
         let Some(totals) = self.totals_box(rest, TOTAL_SHARES) else {
-            return self.extra_box(width);
+            return vec![self.extra_box(width).into()];
+        };
+        let beside = |left: Vec<Block>, totals: Table| {
+            let cells = vec![Cell::stack(left), Cell::default(), totals.into()];
+            Block::from(Table::bare(vec![cells], vec![side, GAP, rest]))
         };
         let payment = self.payment_box(side);
         let below = payment.as_ref().map_or(0.0, |held| held.height() + GAP);
-        let extra = self.extra_box(side).at_least(totals.height() - below);
+        let extra = self.extra_box(side);
+        if extra.height() + below > PAGE_SIZE.1 - 2.0 * inset(PAGE_MARGIN) {
+            let left = payment.into_iter().map(Block::from).collect();
+            return vec![beside(left, totals), Block::Space(GAP), self.extra_box(width).into()];
+        }
+        let extra = extra.at_least(totals.height() - below);
         let totals = totals.at_least(extra.height() + below);
         let mut left: Vec<Block> = vec![extra.into()];
         if let Some(payment) = payment {
             left.extend([Block::Space(GAP), payment.into()]);
         }
-        Table::bare(
-            vec![vec![Cell::stack(left), Cell::default(), totals.into()]],
-            vec![side, GAP, rest],
-        )
+        vec![beside(left, totals)]
     }
 
     fn body(&self, width: f64) -> Vec<Block> {
@@ -505,7 +512,8 @@ impl Sheet<'_> {
         let width = PAGE_SIZE.0 - 2.0 * PAGE_MARGIN;
         let mut flow = vec![self.head(width)?.into(), Block::Space(GAP)];
         flow.extend(self.body(width));
-        flow.extend([Block::Space(GAP), self.foot(width).into()]);
+        flow.push(Block::Space(GAP));
+        flow.extend(self.foot(width));
         Ok(flow)
     }
 

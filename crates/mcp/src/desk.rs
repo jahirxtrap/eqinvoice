@@ -2,19 +2,21 @@ use std::time::Duration;
 
 use eqinvoice::ride::{Layout, render};
 use eqinvoice::{
-    AnyVoucher, Buyer, BuyerKind, Credential, Environment, Error, Issuer, IssuerDetails, Line,
-    Modified, Numbered, PaymentForm, Reception, Recipient, Reference, Registry, RemissionGuide,
-    SIMULATED_SUBJECT, SimulatedSri, Sri, SubjectType, SupportDocument, Taxpayer, Voucher,
-    VoucherKind, Withholding, access_key, issue_date, issued_between, period_sales, read,
-    sign_voucher, simulated_credential,
+    AnyVoucher, Buyer, BuyerKind, Credential, EMAIL_FIELD, Environment, Error, Issuer,
+    IssuerDetails, Line, Modified, Numbered, PaymentForm, Reception, Recipient, Reference,
+    Registry, RemissionGuide, SIMULATED_SUBJECT, SYSTEM_PROVIDER_FIELD, SimulatedSri, Sri,
+    SubjectType, SupportDocument, Taxpayer, Voucher, VoucherKind, Withholding, access_key,
+    check_extra_field, issue_date, issued_between, period_sales, read, sign_voucher,
+    simulated_credential,
 };
 use jiff::Timestamp;
 use jiff::civil::Date;
 
 use crate::book::{Book, Series};
-use crate::errors::{Broken, Result, refused};
+use crate::errors::{Broken, Result, absent, refused};
 use crate::model::{
-    Draft, Filed, PendingVoucher, Previewed, Profile, SalesReport, Standing, paid, unnumbered,
+    Draft, Extra, Filed, PendingVoucher, Previewed, Profile, SalesReport, Standing, StandingField,
+    paid, unnumbered,
 };
 
 const SERIES_DIGITS: usize = 3;
@@ -109,6 +111,31 @@ fn filled(voucher: &AnyVoucher) -> bool {
                 && held.documents.iter().all(|document| !document.retentions.is_empty())
         }
     }
+}
+
+fn same_name(one: &str, other: &str) -> bool {
+    one.trim().to_lowercase() == other.trim().to_lowercase()
+}
+
+/// A text on one line, as it is printed.
+fn on_one_line(text: &str) -> String {
+    let lines: Vec<_> = text.lines().map(str::trim).filter(|line| !line.is_empty()).collect();
+    lines.join(" ")
+}
+
+/// A field on one line, refused under a name the voucher already gives.
+fn own_field((name, value): (String, String)) -> Result<(String, String)> {
+    let (name, value) = (on_one_line(&name), on_one_line(&value));
+    for (taken, instead) in [
+        (EMAIL_FIELD, "the client's email, which register_client keeps; name yours otherwise"),
+        (SYSTEM_PROVIDER_FIELD, "the system_provider_ruc that configure_issuer takes"),
+    ] {
+        if same_name(&name, taken) {
+            return Err(refused(format!("The extra field '{taken}' is {instead}")));
+        }
+    }
+    check_extra_field(&name, &value)?;
+    Ok((name, value))
 }
 
 fn buyer_kind(identification: &str) -> BuyerKind {
@@ -265,7 +292,52 @@ impl Desk {
         unnumbered(kind, issue_date(self.now()))
     }
 
-    fn draft(&self, voucher: AnyVoucher) -> Result<Previewed> {
+    /// The fields the book adds to new drafts, with the kinds that carry each.
+    pub fn extra_fields(&self) -> Result<Vec<StandingField>> {
+        self.book.extra_fields()
+    }
+
+    /// The field in the place of any other of its name; without kinds, every voucher carries it.
+    pub fn keep_extra_field(&self, asked: StandingField) -> Result<Vec<StandingField>> {
+        let (name, value) = own_field((asked.name, asked.value))?;
+        let kinds = if asked.kinds.is_empty() { VoucherKind::ALL.to_vec() } else { asked.kinds };
+        let field = StandingField { name, value, kinds };
+        let mut held = self.book.extra_fields()?;
+        match held.iter_mut().find(|other| same_name(&other.name, &field.name)) {
+            Some(other) => *other = field,
+            None => held.push(field),
+        }
+        self.book.keep_extra_fields(&held)?;
+        Ok(held)
+    }
+
+    pub fn forget_extra_field(&self, name: &str) -> Result<Vec<StandingField>> {
+        let mut held = self.book.extra_fields()?;
+        let before = held.len();
+        held.retain(|field| !same_name(&field.name, name));
+        if held.len() == before {
+            return Err(absent(format!("No extra field '{name}' in the book")));
+        }
+        self.book.keep_extra_fields(&held)?;
+        Ok(held)
+    }
+
+    /// The voucher drafted with its own fields, then the book's that none of its own replaces.
+    fn draft(&self, mut voucher: AnyVoucher, extra: Extra) -> Result<Previewed> {
+        let kind = voucher.kind();
+        let mut fields = extra.into_iter().map(own_field).collect::<Result<Extra>>()?;
+        let own = fields.len();
+        for standing in self.book.extra_fields()? {
+            let replaced = fields[..own].iter().any(|(name, _)| same_name(name, &standing.name));
+            if standing.kinds.contains(&kind) && !replaced {
+                fields.push((standing.name, standing.value));
+            }
+        }
+        *voucher.extra_mut() = fields;
+        self.hold(voucher)
+    }
+
+    fn hold(&self, voucher: AnyVoucher) -> Result<Previewed> {
         if !filled(&voucher) {
             let kind = voucher.kind();
             return Err(refused(format!(
@@ -318,9 +390,10 @@ impl Desk {
         client: &str,
         lines: Vec<Line>,
         form: PaymentForm,
+        extra: Extra,
     ) -> Result<Previewed> {
         let voucher = self.priced(VoucherKind::Invoice, self.book.client(client)?, lines);
-        self.draft(paid(voucher, form).into())
+        self.draft(paid(voucher, form).into(), extra)
     }
 
     pub fn draft_purchase_settlement(
@@ -328,10 +401,11 @@ impl Desk {
         supplier: &str,
         lines: Vec<Line>,
         form: PaymentForm,
+        extra: Extra,
     ) -> Result<Previewed> {
         let seller = self.book.client(supplier)?;
         let voucher = self.priced(VoucherKind::PurchaseSettlement, seller, lines);
-        self.draft(paid(voucher, form).into())
+        self.draft(paid(voucher, form).into(), extra)
     }
 
     /// A credit note against an authorized invoice: all of it unless other lines are given.
@@ -340,6 +414,7 @@ impl Desk {
         invoice_number: &str,
         reason: &str,
         lines: Vec<Line>,
+        extra: Extra,
     ) -> Result<Previewed> {
         let invoice = self.invoice(invoice_number)?;
         let total = invoice.total();
@@ -352,7 +427,7 @@ impl Desk {
             )));
         }
         voucher.modified = Some(modified(&invoice.numbered, reason));
-        self.draft(voucher.into())
+        self.draft(voucher.into(), extra)
     }
 
     pub fn draft_debit_note(
@@ -360,17 +435,19 @@ impl Desk {
         invoice_number: &str,
         charges: Vec<Line>,
         form: PaymentForm,
+        extra: Extra,
     ) -> Result<Previewed> {
         let invoice = self.invoice(invoice_number)?;
         let mut voucher = self.priced(VoucherKind::DebitNote, invoice.buyer, charges);
         voucher.modified = Some(modified(&invoice.numbered, ""));
-        self.draft(paid(voucher, form).into())
+        self.draft(paid(voucher, form).into(), extra)
     }
 
     pub fn draft_remission_guide(
         &self,
         journey: Journey,
         recipients: Vec<Recipient>,
+        extra: Extra,
     ) -> Result<Previewed> {
         let Journey { carrier, plate, departure, starts_on, ends_on } = journey;
         if ends_on < starts_on {
@@ -388,7 +465,7 @@ impl Desk {
             recipients,
             extra: Vec::new(),
         };
-        self.draft(guide.into())
+        self.draft(guide.into(), extra)
     }
 
     pub fn draft_withholding(
@@ -398,6 +475,7 @@ impl Desk {
         documents: Vec<SupportDocument>,
         related_party: bool,
         subject_type: Option<SubjectType>,
+        extra: Extra,
     ) -> Result<Previewed> {
         let held = Withholding {
             numbered: self.blank(VoucherKind::Withholding),
@@ -408,7 +486,7 @@ impl Desk {
             subject_type,
             extra: Vec::new(),
         };
-        self.draft(held.into())
+        self.draft(held.into(), extra)
     }
 
     pub fn drafts(&self) -> Result<Vec<Previewed>> {
@@ -588,7 +666,7 @@ impl Desk {
                 let mut voucher = filed.voucher;
                 let issued_on = voucher.numbered().issued_on;
                 *voucher.numbered_mut() = unnumbered(kind, issued_on);
-                Err(kept(taken, &self.draft(voucher)?.draft.identifier))
+                Err(kept(taken, &self.hold(voucher)?.draft.identifier))
             }
             delivered => delivered,
         }

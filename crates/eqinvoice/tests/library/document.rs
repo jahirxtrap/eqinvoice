@@ -2,8 +2,8 @@ use std::collections::HashMap;
 use std::fs;
 
 use eqinvoice::{
-    Buyer, Error, Issuer, Line, Voucher, VoucherKind, build, issuer_legend, read_voucher,
-    rimpe_legend, sign_voucher, validate,
+    Buyer, Error, Issuer, Line, MOST_EXTRA_CHARACTERS, MOST_EXTRA_FIELDS, Voucher, VoucherKind,
+    build, issuer_legend, read_voucher, rimpe_legend, sign_voucher, validate,
 };
 use jiff::Timestamp;
 use roxmltree::Document;
@@ -93,12 +93,39 @@ fn the_email_and_the_system_provider_ride_in_the_extra_fields() {
     assert_eq!(extra, [("Email", "ana@example.com"), ("RUC Proveedor", RUC)]);
 }
 
+fn own_fields(count: usize) -> Vec<(String, String)> {
+    (0..count).map(|index| (format!("Campo {index}"), "valor".to_owned())).collect()
+}
+
 #[test]
-fn no_more_extra_fields_than_the_schema_takes() {
-    let extra = (0..20).map(|index| (format!("Campo {index}"), "valor".to_owned())).collect();
-    let text = written(Voucher { extra, ..an_invoice() });
-    let tree = Document::parse(&text).unwrap();
-    assert_eq!(all(tree.root_element(), "campoAdicional").count(), 15);
+fn every_kind_carries_its_own_fields_up_to_what_the_sri_takes() {
+    let given = 2;
+    for kind in VoucherKind::ALL {
+        let mut voucher = a_voucher(*kind);
+        *voucher.extra_mut() = own_fields(MOST_EXTRA_FIELDS - given);
+        let text = String::from_utf8(signed(voucher.clone())).unwrap();
+        let tree = Document::parse(&text).unwrap();
+        assert_eq!(all(tree.root_element(), "campoAdicional").count(), MOST_EXTRA_FIELDS, "{kind}");
+        *voucher.extra_mut() = own_fields(MOST_EXTRA_FIELDS - given + 1);
+        let refused = build(&voucher, &an_issuer()).unwrap_err().to_string();
+        assert!(refused.contains("16 extra fields"), "{kind}: {refused}");
+    }
+}
+
+#[test]
+fn an_extra_field_is_refused_by_name_when_the_sri_would_not_take_it() {
+    let long = "ñ".repeat(MOST_EXTRA_CHARACTERS);
+    for (name, value) in [("Orden", "OC-12"), (long.as_str(), long.as_str())] {
+        let extra = vec![(name.to_owned(), value.to_owned())];
+        signed(Voucher { extra, ..an_invoice() });
+    }
+    let longer = format!("{long}ñ");
+    for (name, value) in [("Orden", ""), ("", "OC-12"), ("Orden", &longer), (&longer, "OC-12")] {
+        let extra = vec![(name.to_owned(), value.to_owned())];
+        let voucher = Voucher { extra, ..an_invoice() };
+        let refused = build(&voucher.into(), &an_issuer()).unwrap_err().to_string();
+        assert!(refused.contains(&format!("the extra field '{name}'")), "{refused}");
+    }
 }
 
 #[test]

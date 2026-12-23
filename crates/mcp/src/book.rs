@@ -11,9 +11,10 @@ use serde::de::DeserializeOwned;
 use tempfile::NamedTempFile;
 
 use crate::errors::{Result, absent};
-use crate::model::{Draft, Filed, KeptDraft, Profile, Sizing, Standing, renumbered};
+use crate::model::{Draft, Filed, KeptDraft, Profile, Sizing, Standing, StandingField, renumbered};
 
 const PROFILE: &str = "profile.json";
+const EXTRA: &str = "extra.json";
 const CLIENTS: &str = "clients";
 const DRAFTS: &str = "drafts";
 const VOUCHERS: &str = "vouchers";
@@ -125,6 +126,15 @@ impl Book {
 
     pub fn keep_profile(&self, profile: &Profile) -> Result<()> {
         keep(&self.root.join(PROFILE), profile)
+    }
+
+    /// The fields every new draft of their kinds carries; none in a book that keeps none.
+    pub fn extra_fields(&self) -> Result<Vec<StandingField>> {
+        Ok(load(&self.root.join(EXTRA))?.unwrap_or_default())
+    }
+
+    pub fn keep_extra_fields(&self, fields: &[StandingField]) -> Result<()> {
+        keep(&self.root.join(EXTRA), &fields)
     }
 
     fn client_file(&self, identification: &str) -> Result<PathBuf> {

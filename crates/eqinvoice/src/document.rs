@@ -9,8 +9,8 @@ use crate::model::{
 };
 use crate::protocol::{
     ABROAD_PAYMENT, CURRENCY_NAME, DATE_FORMAT, EMAIL_FIELD, FISCAL_PERIOD_FORMAT, LOCAL_PAYMENT,
-    MOST_EXTRA_FIELDS, NO, NORMAL_EMISSION, POPULAR_BUSINESS_LEGEND, RIMPE_LEGEND, RIMPE_TAG,
-    SYSTEM_PROVIDER_FIELD, VAT_TAX, VOUCHER_ID, YES, party_shown,
+    MOST_EXTRA_CHARACTERS, MOST_EXTRA_FIELDS, NO, NORMAL_EMISSION, POPULAR_BUSINESS_LEGEND,
+    RIMPE_LEGEND, RIMPE_TAG, SYSTEM_PROVIDER_FIELD, VAT_TAX, VOUCHER_ID, YES, party_shown,
 };
 use crate::xml::Element;
 
@@ -317,25 +317,46 @@ fn support_detail(document: &SupportDocument) -> Element {
     support
 }
 
+/// An extra field refused when its name or its value is empty or longer than the SRI takes.
+pub fn check_extra_field(name: &str, value: &str) -> Result<()> {
+    for (part, written) in [("name", name), ("value", value)] {
+        let length = written.chars().count();
+        if !(1..=MOST_EXTRA_CHARACTERS).contains(&length) {
+            return Err(invalid(format!(
+                "The {part} of the extra field '{name}' has {length} characters; the SRI takes \
+                 from 1 to {MOST_EXTRA_CHARACTERS}"
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// The extra fields a voucher carries: its party's email, its own and its system's provider.
-fn extra_info(voucher: &AnyVoucher, issuer: &Issuer) -> Option<Element> {
-    let present = |value: &Option<String>| value.clone().filter(|value| !value.is_empty());
-    let email = present(&voucher.party().email).map(|email| (EMAIL_FIELD.to_owned(), email));
-    let provider = present(&issuer.system_provider_ruc)
-        .map(|provider| (SYSTEM_PROVIDER_FIELD.to_owned(), provider));
-    let fields: Vec<_> = email
+fn extra_info(voucher: &AnyVoucher, issuer: &Issuer) -> Result<Option<Element>> {
+    let given = |name: &str, value: &Option<String>| {
+        let value = value.clone().filter(|value| !value.is_empty())?;
+        Some((name.to_owned(), value))
+    };
+    let fields: Vec<_> = given(EMAIL_FIELD, &voucher.party().email)
         .into_iter()
         .chain(voucher.extra().iter().cloned())
-        .chain(provider)
-        .take(MOST_EXTRA_FIELDS)
+        .chain(given(SYSTEM_PROVIDER_FIELD, &issuer.system_provider_ruc))
         .collect();
-    (!fields.is_empty()).then(|| {
+    fields.iter().try_for_each(|(name, value)| check_extra_field(name, value))?;
+    if fields.len() > MOST_EXTRA_FIELDS {
+        return Err(invalid(format!(
+            "The voucher carries {} extra fields, its party's email and its system provider's RUC \
+             included; the SRI takes {MOST_EXTRA_FIELDS}",
+            fields.len()
+        )));
+    }
+    Ok((!fields.is_empty()).then(|| {
         Element::new("infoAdicional").holding(
             fields
                 .into_iter()
                 .map(|(name, value)| Element::leaf("campoAdicional", value).with("nombre", name)),
         )
-    })
+    }))
 }
 
 pub(crate) fn built(voucher: &AnyVoucher, issuer: &Issuer) -> Result<Element> {
@@ -366,7 +387,7 @@ pub(crate) fn built(voucher: &AnyVoucher, issuer: &Issuer) -> Result<Element> {
         .with("version", facts.schema.version())
         .holding([issuer_info(voucher, issuer)])
         .holding(body)
-        .holding(extra_info(voucher, issuer)))
+        .holding(extra_info(voucher, issuer)?))
 }
 
 fn misplaced(shape: &str, kind: VoucherKind) -> crate::errors::Error {

@@ -24,10 +24,11 @@ use serde_json::{Map, Value};
 use crate::book::Book;
 use crate::desk::{Desk, IssuerOptions, Journey, Party};
 use crate::errors::{Broken, refused};
+use crate::model::StandingField;
 use crate::requests::{
     ByDraft, Check, Configure, DraftCreditNote, DraftDebitNote, DraftInvoice,
-    DraftPurchaseSettlement, DraftRemissionGuide, DraftWithholding, Forget, LookUp, Nothing,
-    Period, Register, priced, recipients, supports,
+    DraftPurchaseSettlement, DraftRemissionGuide, DraftWithholding, Forget, ForgetExtraField,
+    KeepExtraField, LookUp, Nothing, Period, Register, named, priced, recipients, supports,
 };
 use crate::settings::read_settings;
 
@@ -39,7 +40,8 @@ const RESULT: &str = "result";
 const INSTRUCTIONS: &str = "Electronic vouchers for Ecuador's SRI, issued by the configured \
     issuer: invoices, credit and debit notes, purchase settlements, remission guides and \
     withholdings. Every voucher starts as a draft that comes with a printed preview (a PDF path) \
-    to show the user. Issue a draft only after the user approves that preview: an authorized \
+    to show the user. What one voucher says besides, such as an order number, goes with its draft; \
+    what every voucher says is kept once with keep_extra_field. Issue a draft only after the user approves that preview: an authorized \
     voucher cannot be deleted, only offset by a credit note. A pending voucher is asked for again \
     with check_voucher. A number the SRI already has under another access key, because another \
     system issues from the same point, is passed over for the next free one, and the voucher's \
@@ -58,6 +60,7 @@ const READS: Hints = Hints { reads: true, destroys: false, repeats: false, asks:
 const LOOKS_UP: Hints = Hints { asks: true, ..READS };
 const DRAFTS: Hints = Hints { reads: false, ..READS };
 const KEEPS: Hints = Hints { repeats: true, asks: true, ..DRAFTS };
+const NOTES: Hints = Hints { repeats: true, ..DRAFTS };
 const REMOVES: Hints = Hints { destroys: true, ..DRAFTS };
 const ISSUES: Hints = Hints { asks: true, ..REMOVES };
 
@@ -276,13 +279,41 @@ fn tools() -> ToolRouter<Server> {
             |desk, asked: Forget| many(desk.forget_client(&asked.identification)),
         ),
         tool(
+            "keep_extra_field",
+            "A field for the additional information of every voucher drafted from now on, such as a \
+             phone or how to pay; every field kept comes back.",
+            NOTES,
+            |desk, asked: KeepExtraField| {
+                let KeepExtraField { name, value, kinds } = asked;
+                many(desk.keep_extra_field(StandingField { name, value, kinds }))
+            },
+        ),
+        tool(
+            "list_extra_fields",
+            "Every field the book adds to new drafts, with the vouchers that carry it.",
+            READS,
+            |desk, _: Nothing| many(desk.extra_fields()),
+        ),
+        tool(
+            "forget_extra_field",
+            "The field taken out of the book; drafts already made keep it, and the fields left come \
+             back.",
+            REMOVES,
+            |desk, asked: ForgetExtraField| many(desk.forget_extra_field(&asked.name)),
+        ),
+        tool(
             "draft_invoice",
             "An invoice drafted for a client, with the voucher it would become and its printed \
              preview.",
             DRAFTS,
             |desk, asked: DraftInvoice| {
                 let lines = priced(asked.lines)?;
-                one(desk.draft_invoice(&asked.client, lines, asked.payment_form))
+                one(desk.draft_invoice(
+                    &asked.client,
+                    lines,
+                    asked.payment_form,
+                    named(asked.extra),
+                ))
             },
         ),
         tool(
@@ -291,7 +322,12 @@ fn tools() -> ToolRouter<Server> {
             DRAFTS,
             |desk, asked: DraftCreditNote| {
                 let lines = priced(asked.lines.unwrap_or_default())?;
-                one(desk.draft_credit_note(&asked.invoice_number, &asked.reason, lines))
+                one(desk.draft_credit_note(
+                    &asked.invoice_number,
+                    &asked.reason,
+                    lines,
+                    named(asked.extra),
+                ))
             },
         ),
         tool(
@@ -301,7 +337,12 @@ fn tools() -> ToolRouter<Server> {
             DRAFTS,
             |desk, asked: DraftDebitNote| {
                 let charges = priced(asked.charges)?;
-                one(desk.draft_debit_note(&asked.invoice_number, charges, asked.payment_form))
+                one(desk.draft_debit_note(
+                    &asked.invoice_number,
+                    charges,
+                    asked.payment_form,
+                    named(asked.extra),
+                ))
             },
         ),
         tool(
@@ -310,7 +351,12 @@ fn tools() -> ToolRouter<Server> {
             DRAFTS,
             |desk, asked: DraftPurchaseSettlement| {
                 let lines = priced(asked.lines)?;
-                one(desk.draft_purchase_settlement(&asked.supplier, lines, asked.payment_form))
+                one(desk.draft_purchase_settlement(
+                    &asked.supplier,
+                    lines,
+                    asked.payment_form,
+                    named(asked.extra),
+                ))
             },
         ),
         tool(
@@ -326,7 +372,7 @@ fn tools() -> ToolRouter<Server> {
                     starts_on: asked.starts_on,
                     ends_on: asked.ends_on,
                 };
-                one(desk.draft_remission_guide(journey, recipients))
+                one(desk.draft_remission_guide(journey, recipients, named(asked.extra)))
             },
         ),
         tool(
@@ -340,6 +386,7 @@ fn tools() -> ToolRouter<Server> {
                     supports(asked.documents)?,
                     asked.related_party,
                     asked.subject_type,
+                    named(asked.extra),
                 ))
             },
         ),

@@ -100,6 +100,36 @@ fn what_no_page_holds_goes_on_in_the_next() {
     assert_eq!(lines, 120);
 }
 
+/// How high each text that starts so is drawn, page by page.
+fn heights(copy: &str, start: &str) -> Vec<f64> {
+    copy.split("BT\n")
+        .filter(|drawn| drawn.contains(&format!("({start}")))
+        .map(|drawn| {
+            let place = drawn.lines().find(|line| line.ends_with(" Td")).unwrap();
+            place.split(' ').nth(1).unwrap().parse().unwrap()
+        })
+        .collect()
+}
+
+#[test]
+fn every_extra_field_is_printed_inside_its_page_however_long_they_are() {
+    let value = "Banco de Loja cuenta 1234567890 ".repeat(9);
+    for record in EVERY {
+        let mut held = read(record).unwrap();
+        *held.voucher.extra_mut() =
+            (0..13).map(|at| (format!("Campo {at}"), value.clone())).collect();
+        for layout in Layout::ALL {
+            let sheet = Sheet { issued: &held, words: default_labels(), logo: None };
+            let written = drawn(&sheet, *layout).unwrap().finish("", false);
+            let copy: String = written.iter().map(|byte| char::from(*byte)).collect();
+            let printed = heights(&copy, "Campo ");
+            let kind = held.voucher.kind();
+            assert_eq!(printed.len(), 13, "{kind} {layout}");
+            assert!(printed.iter().all(|height| *height > TICKET_MARGIN), "{kind} {layout}");
+        }
+    }
+}
+
 #[test]
 fn a_mark_logo_draws_its_name_in_its_own_typeface_on_both() {
     for layout in Layout::ALL {

@@ -152,6 +152,11 @@ A final consumer can only buy: every other kind names its party. A foreign party
 `BuyerKind.FOREIGN`; a withholding over one also says whether it is a person or a company
 (`SubjectType`).
 
+Every kind also takes `extra`, pairs of name and value for its additional information
+(`infoAdicional`), as in `extra=(("Orden de compra", "OC-12"),)`. The party's email and the RUC of
+the issuer's system provider go there on their own, as `Email` and `RUC Proveedor`. The SRI takes
+15 fields in all, each name and value of 1 to 300 characters; a voucher with more is refused.
+
 ### Lote
 
 ```python
@@ -262,6 +267,7 @@ claude mcp add --scope user eqinvoice \
 - **Issuer**: `configure_issuer` takes a RUC, the environment (`test` or `production`), the establishment (its head office if none is given) and the emission point. The legal name, the address, the accounting duty, the RIMPE regime and the establishment's trade name come from the SRI's registry. A withholding agent or a special taxpayer adds its resolution number, which the registry does not publish, and the RUC of the invoicing system's provider can go on every voucher.
 - **Parties**: `register_client` keeps a buyer, supplier, carrier or withheld party with its email and, for settlements, its address. A RUC is named as the registry holds it; a cédula, a passport or a foreign tax number brings its name.
 - **Drafts first**: every voucher starts as a draft with the voucher it would become and a printed preview (a PDF). Nothing reaches the SRI until the draft is issued. Credit and debit notes go against an authorized invoice of the book, and a guide's recipient can name one as what it carries. Drafts kept by 1.1 still read and issue.
+- **Additional information**: every draft takes `extra`, its own fields by name and value, such as an order number. `keep_extra_field` keeps in the book the ones that repeat, such as a phone, how to pay or the legend the SRI asks of a large taxpayer, and the vouchers that carry each: every kind, or only some, so that how to pay stays out of a credit note. They go on the drafts made from then on, and a draft's own field takes the place of the book's of the same name. What was approved in the preview is what is issued.
 - **Issuing**: `issue_draft` numbers the draft, signs it, sends it and files it as the SRI leaves it: `authorized` (with its record and its printed copy), `refused` (with the SRI's messages) or `pending`, which `check_voucher` asks for again.
 - **Numbering**: each environment, kind, establishment and point numbers its own series, and a number is taken for good once a voucher is signed with it.
 - **A number already taken**: when the SRI already has a number under another access key, `issue_draft` and `check_voucher` move the voucher to the book's next free number, sign it again and send it, up to 10 times; the book keeps each taken number with the SRI's word (`taken.json`), and the voucher's `renumbered` line says which numbers it passed over. Past that, nothing goes out and the draft stays.
@@ -275,6 +281,7 @@ claude mcp add --scope user eqinvoice \
 | `configure_issuer` | Who issues, from which establishment and point, in which environment |
 | `show_issuer` | The issuer as it is configured |
 | `register_client`, `list_clients`, `forget_client` | The parties in the book |
+| `keep_extra_field`, `list_extra_fields`, `forget_extra_field` | The fields the book adds to the additional information of new drafts |
 | `draft_invoice` | An invoice for a client, with its printed preview |
 | `draft_credit_note` | A credit note against an authorized invoice, whole or by lines |
 | `draft_debit_note` | A debit note charging more on an authorized invoice |
@@ -295,6 +302,7 @@ claude mcp add --scope user eqinvoice \
 | Path | What it holds |
 |---|---|
 | `profile.json` | The issuer, its establishment and point, and the environment |
+| `extra.json` | The fields every new draft of their kinds carries |
 | `clients/<identification>.json` | One party each |
 | `drafts/<id>.json`, `drafts/<id>.pdf` | A draft and its printed preview |
 | `vouchers/<environment>/<kind>/<number>/` | `signed.xml`, then `authorized.xml` and `printed.pdf`, or `refused.json`; `replaced.json` lists the taken numbers it passed over, and a number the SRI already had keeps only `taken.json` |

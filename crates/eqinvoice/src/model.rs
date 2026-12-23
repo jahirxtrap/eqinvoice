@@ -434,6 +434,14 @@ impl AnyVoucher {
         }
     }
 
+    pub fn extra_mut(&mut self) -> &mut Vec<(String, String)> {
+        match self {
+            Self::Voucher(held) => &mut held.extra,
+            Self::RemissionGuide(held) => &mut held.extra,
+            Self::Withholding(held) => &mut held.extra,
+        }
+    }
+
     pub fn priced(&self) -> Option<&Voucher> {
         match self {
             Self::Voucher(held) => Some(held),

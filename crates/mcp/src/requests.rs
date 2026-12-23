@@ -4,9 +4,9 @@ use std::sync::LazyLock;
 use eqinvoice::ride::default_labels;
 use eqinvoice::shapes::Day;
 use eqinvoice::{
-    Abroad, Decimal, Environment, GuideItem, Line, Payment, PaymentForm, Recipient, Reference,
-    RetentionTax, SubjectType, SupportDocument, VAT_RATES, VAT_RETENTION_RATES, VoucherKind,
-    admitted, price_line, tax_on, withhold,
+    Abroad, Decimal, Environment, GuideItem, Line, MOST_EXTRA_CHARACTERS, MOST_EXTRA_FIELDS,
+    Payment, PaymentForm, Recipient, Reference, RetentionTax, SubjectType, SupportDocument,
+    VAT_RATES, VAT_RETENTION_RATES, VoucherKind, admitted, price_line, tax_on, withhold,
 };
 use jiff::civil::Date;
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
@@ -15,6 +15,7 @@ use serde_json::Value;
 
 use crate::desk::Desk;
 use crate::errors::Result;
+use crate::model::Extra;
 
 fn choices<'a>(named: impl Iterator<Item = (&'a str, String)>) -> String {
     named.map(|(code, name)| format!("{code} = {name}")).collect::<Vec<_>>().join("; ")
@@ -37,6 +38,14 @@ static RETENTION_CODE: LazyLock<String> = LazyLock::new(|| {
     format!(
         "The SRI's retention code: the ATS catalog's for income tax and ISD; for IVA {}",
         choices(named)
+    )
+});
+
+static EXTRA: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        "What else this voucher says in its additional information, such as an order number; one \
+         named as a field the book keeps takes its place. The SRI takes {MOST_EXTRA_FIELDS} in \
+         all, of {MOST_EXTRA_CHARACTERS} characters each"
     )
 });
 
@@ -102,6 +111,16 @@ pub struct LineRequest {
     #[serde(default)]
     #[schemars(description = "The line's own code; its position if absent")]
     code: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
+pub struct ExtraRequest {
+    name: String,
+    value: String,
+}
+
+pub fn named(asked: Vec<ExtraRequest>) -> Extra {
+    asked.into_iter().map(|field| (field.name, field.value)).collect()
 }
 
 #[derive(Clone, Debug, Deserialize, JsonSchema)]
@@ -305,6 +324,24 @@ pub struct Forget {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+pub struct KeepExtraField {
+    #[schemars(description = "Its printed name, such as Teléfono; one of the same name goes")]
+    pub name: String,
+    pub value: String,
+    #[serde(default)]
+    #[schemars(
+        description = "The vouchers that carry it: how to pay belongs on invoice and debit_note; \
+                       every kind if absent"
+    )]
+    pub kinds: Vec<VoucherKind>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ForgetExtraField {
+    pub name: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct DraftInvoice {
     #[schemars(description = "The identification of a client in the book")]
     pub client: String,
@@ -312,6 +349,9 @@ pub struct DraftInvoice {
     #[serde(default = "transfer")]
     #[schemars(description = PAYMENT_CODE.as_str())]
     pub payment_form: PaymentForm,
+    #[serde(default)]
+    #[schemars(description = EXTRA.as_str())]
+    pub extra: Vec<ExtraRequest>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -322,6 +362,9 @@ pub struct DraftCreditNote {
     #[serde(default)]
     #[schemars(description = "What is credited; the whole invoice if absent")]
     pub lines: Option<Vec<LineRequest>>,
+    #[serde(default)]
+    #[schemars(description = EXTRA.as_str())]
+    pub extra: Vec<ExtraRequest>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -333,6 +376,9 @@ pub struct DraftDebitNote {
     #[serde(default = "transfer")]
     #[schemars(description = PAYMENT_CODE.as_str())]
     pub payment_form: PaymentForm,
+    #[serde(default)]
+    #[schemars(description = EXTRA.as_str())]
+    pub extra: Vec<ExtraRequest>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -343,6 +389,9 @@ pub struct DraftPurchaseSettlement {
     #[serde(default = "transfer")]
     #[schemars(description = PAYMENT_CODE.as_str())]
     pub payment_form: PaymentForm,
+    #[serde(default)]
+    #[schemars(description = EXTRA.as_str())]
+    pub extra: Vec<ExtraRequest>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -357,6 +406,9 @@ pub struct DraftRemissionGuide {
     #[schemars(with = "Day")]
     pub ends_on: Date,
     pub recipients: Vec<RecipientRequest>,
+    #[serde(default)]
+    #[schemars(description = EXTRA.as_str())]
+    pub extra: Vec<ExtraRequest>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -371,6 +423,9 @@ pub struct DraftWithholding {
     #[serde(default)]
     #[schemars(description = "For a foreign identification: 01 = person; 02 = company")]
     pub subject_type: Option<SubjectType>,
+    #[serde(default)]
+    #[schemars(description = EXTRA.as_str())]
+    pub extra: Vec<ExtraRequest>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]

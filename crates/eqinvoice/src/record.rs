@@ -214,7 +214,9 @@ struct Parts<'a> {
     root: &'a Element,
     tributary: &'a Element,
     info: &'a Element,
-    extra: IndexMap<String, String>,
+    email: Option<String>,
+    system_provider_ruc: Option<String>,
+    extra: Vec<(String, String)>,
 }
 
 impl<'a> Parts<'a> {
@@ -225,25 +227,16 @@ impl<'a> Parts<'a> {
         });
         let (kind, tributary, info) =
             found.ok_or_else(|| invalid("The document holds no voucher of the SRI's"))?;
-        let extra = root
+        let mut extra: Vec<_> = root
             .all("infoAdicional/campoAdicional")
             .into_iter()
             .map(|field| (field.attribute("nombre").unwrap_or_default().to_owned(), field.text()))
             .collect();
-        Ok(Self { kind, root, tributary, info, extra })
-    }
-
-    fn email(&self) -> Option<String> {
-        self.extra.get(EMAIL_FIELD).cloned()
-    }
-
-    fn own_extra(&self) -> Vec<(String, String)> {
-        let own = |name: &str| name != EMAIL_FIELD && name != SYSTEM_PROVIDER_FIELD;
-        self.extra
-            .iter()
-            .filter(|(name, _)| own(name))
-            .map(|(name, value)| (name.clone(), value.clone()))
-            .collect()
+        let first = extra.iter().position(|(name, _)| name == EMAIL_FIELD);
+        let email = first.map(|at| extra.remove(at).1);
+        let last = extra.iter().rposition(|(name, _)| name == SYSTEM_PROVIDER_FIELD);
+        let system_provider_ruc = last.map(|at| extra.remove(at).1);
+        Ok(Self { kind, root, tributary, info, email, system_provider_ruc, extra })
     }
 
     fn numbered(&self) -> Result<Numbered> {
@@ -291,7 +284,7 @@ impl<'a> Parts<'a> {
                 self.info,
                 facts.party.unwrap_or_default(),
                 "identificacion",
-                self.email(),
+                self.email.clone(),
             ),
             lines: match facts.code_tag {
                 Some(tag) => lines(self.root, tag)?,
@@ -299,7 +292,7 @@ impl<'a> Parts<'a> {
             },
             payments: payments(self.info)?,
             modified,
-            extra: self.own_extra(),
+            extra: self.extra.clone(),
         })
     }
 
@@ -307,13 +300,13 @@ impl<'a> Parts<'a> {
         let recipients = self.root.all("destinatarios/destinatario");
         Ok(RemissionGuide {
             numbered: self.numbered()?,
-            carrier: party(self.info, "Transportista", "ruc", self.email()),
+            carrier: party(self.info, "Transportista", "ruc", self.email.clone()),
             plate: self.info.text_at("placa"),
             departure: self.info.text_at("dirPartida"),
             starts_on: day(self.info, "fechaIniTransporte")?,
             ends_on: day(self.info, "fechaFinTransporte")?,
             recipients: recipients.into_iter().map(recipient).collect::<Result<_>>()?,
-            extra: self.own_extra(),
+            extra: self.extra.clone(),
         })
     }
 
@@ -328,7 +321,7 @@ impl<'a> Parts<'a> {
                 self.info,
                 self.kind.facts().party.unwrap_or_default(),
                 "identificacion",
-                self.email(),
+                self.email.clone(),
             ),
             fiscal_period: date(&format!("01/{period}"), DATE_FORMAT)?,
             documents: if documents.is_empty() { legacy_documents(self.root)? } else { documents },
@@ -336,7 +329,7 @@ impl<'a> Parts<'a> {
             subject_type: subject_type
                 .map(|code| listed(SubjectType::from_code(&code), &code, "SubjectType"))
                 .transpose()?,
-            extra: self.own_extra(),
+            extra: self.extra.clone(),
         })
     }
 
@@ -359,7 +352,7 @@ impl<'a> Parts<'a> {
             special_taxpayer: some(self.info.text_at("contribuyenteEspecial")),
             withholding_agent: some(self.tributary.text_at("agenteRetencion")),
             rimpe: !legend.is_empty(),
-            system_provider_ruc: self.extra.get(SYSTEM_PROVIDER_FIELD).cloned(),
+            system_provider_ruc: self.system_provider_ruc.clone(),
             popular_business: legend == POPULAR_BUSINESS_LEGEND,
         }
     }

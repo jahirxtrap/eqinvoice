@@ -24,7 +24,7 @@ pub use rust_decimal::Decimal;
 pub use access_key::{access_key, check_digit, issue_date};
 pub use amount::{admitted, cents};
 pub use certificate::SignatureDetails;
-pub use document::{build, issuer_legend, rimpe_legend};
+pub use document::{build, check_extra_field, issuer_legend, rimpe_legend};
 pub use errors::{CredentialProblem, Error, Result};
 pub use http::TIMEOUT;
 pub use model::{
@@ -34,7 +34,8 @@ pub use model::{
 };
 pub use pricing::{price_line, tax_on, withhold};
 pub use protocol::{
-    MOST_BATCH_BYTES, MOST_BATCH_VOUCHERS, MOST_VOUCHER_BYTES, VAT_RATES, VAT_RETENTION_RATES,
+    EMAIL_FIELD, MOST_BATCH_BYTES, MOST_BATCH_VOUCHERS, MOST_EXTRA_CHARACTERS, MOST_EXTRA_FIELDS,
+    MOST_VOUCHER_BYTES, SYSTEM_PROVIDER_FIELD, VAT_RATES, VAT_RETENTION_RATES,
 };
 pub use record::{read, read_voucher};
 pub use registry::{

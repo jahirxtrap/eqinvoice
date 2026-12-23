@@ -39,6 +39,19 @@ fn every_kind_reads_from_the_records_kept() {
 }
 
 #[test]
+fn every_extra_field_reads_back_even_those_of_the_same_name() {
+    let extra = [("Obs", "uno"), ("Obs", "dos"), ("Email", "otro@x.ec"), ("RUC Proveedor", "1")];
+    for kind in VoucherKind::ALL {
+        let mut voucher = a_voucher(*kind);
+        *voucher.extra_mut() =
+            extra.iter().map(|(name, value)| (name.to_string(), value.to_string())).collect();
+        let issued = authorized(voucher.clone());
+        assert_eq!(issued.voucher, voucher, "{kind}");
+        assert_eq!(issued.issuer.system_provider_ruc.as_deref(), Some(RUC), "{kind}");
+    }
+}
+
+#[test]
 fn the_record_reads_back_as_the_voucher_it_holds() {
     let voucher = an_invoice();
     let issued = authorized(voucher.clone());

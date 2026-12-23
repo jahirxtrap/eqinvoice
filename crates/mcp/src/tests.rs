@@ -20,7 +20,7 @@ use tempfile::TempDir;
 use crate::book::{Book, Series};
 use crate::desk::{Desk, IssuerOptions, Journey, MOST_RENUMBERINGS, Party};
 use crate::errors::{Broken, Result};
-use crate::model::{Filed, Profile, Standing, unnumbered};
+use crate::model::{Extra, Filed, Previewed, Profile, Standing, StandingField, unnumbered};
 
 const RUC: &str = "1790011223001";
 const CLIENT: &str = "1790011224001";
@@ -152,7 +152,7 @@ fn service() -> Line {
 }
 
 fn a_draft(desk: &Desk) -> String {
-    desk.draft_invoice(CLIENT, vec![service()], TRANSFER).unwrap().draft.identifier
+    desk.draft_invoice(CLIENT, vec![service()], TRANSFER, vec![]).unwrap().draft.identifier
 }
 
 fn an_invoice(desk: &Desk) -> Filed {
@@ -286,7 +286,7 @@ fn no_name_reaches_out_of_the_book() {
 fn a_draft_comes_with_the_voucher_it_would_be_and_a_printed_preview() {
     let root = a_folder();
     let desk = a_desk(&root, Unreachable);
-    let previewed = desk.draft_invoice(CLIENT, vec![service()], TRANSFER).unwrap();
+    let previewed = desk.draft_invoice(CLIENT, vec![service()], TRANSFER, vec![]).unwrap();
     let voucher = priced(&previewed.voucher);
     assert_eq!((voucher.numbered.number(), voucher.total()), (number(1), dec!(575)));
     assert_eq!(voucher.payments, [Payment { form: TRANSFER, amount: dec!(575) }]);
@@ -302,10 +302,83 @@ fn a_draft_comes_with_the_voucher_it_would_be_and_a_printed_preview() {
 fn a_draft_needs_a_line_and_a_client_in_the_book() {
     let root = a_folder();
     let desk = a_desk(&root, Unreachable);
-    let empty = desk.draft_invoice(CLIENT, vec![], TRANSFER);
+    let empty = desk.draft_invoice(CLIENT, vec![], TRANSFER, vec![]);
     assert!(matches!(empty, Err(Broken::Refused(_))));
-    let nobody = desk.draft_invoice("0999999999", vec![service()], TRANSFER);
+    let nobody = desk.draft_invoice("0999999999", vec![service()], TRANSFER, vec![]);
     assert!(matches!(nobody, Err(Broken::NotInBook(_))));
+}
+
+fn pair(name: &str, value: &str) -> (String, String) {
+    (name.into(), value.into())
+}
+
+fn standing(name: &str, value: &str, kinds: &[VoucherKind]) -> StandingField {
+    StandingField { name: name.into(), value: value.into(), kinds: kinds.to_vec() }
+}
+
+fn billed(desk: &Desk, extra: Extra) -> Result<Previewed> {
+    desk.draft_invoice(CLIENT, vec![service()], TRANSFER, extra)
+}
+
+#[test]
+fn a_voucher_carries_its_own_fields_as_they_were_approved() {
+    let root = a_folder();
+    let desk = a_desk(&root, SimulatedSri::default());
+    let asked =
+        vec![pair(" Orden de compra ", "\nOC\n 12 "), pair("Obs", "uno"), pair("Obs", "dos")];
+    let drafted = billed(&desk, asked).unwrap();
+    let fields = [pair("Orden de compra", "OC 12"), pair("Obs", "uno"), pair("Obs", "dos")];
+    assert_eq!(drafted.voucher.extra(), fields);
+    desk.keep_extra_field(standing("Teléfono", "0999999999", &[])).unwrap();
+    let filed = desk.issue(&drafted.draft.identifier).unwrap();
+    assert_eq!((filed.standing, filed.voucher.extra()), (Standing::Authorized, &fields[..]));
+}
+
+#[test]
+fn the_books_fields_go_on_new_drafts_of_their_kinds_unless_one_of_the_voucher_replaces_them() {
+    let root = a_folder();
+    let desk = a_desk(&root, SimulatedSri::default());
+    assert!(desk.extra_fields().unwrap().is_empty());
+    let sold = an_invoice(&desk).voucher.number();
+    let charges = [INVOICE, VoucherKind::DebitNote];
+    desk.keep_extra_field(standing("Teléfono", "0999999999", &[])).unwrap();
+    let kept = desk.keep_extra_field(standing("Cuenta", "Banco 1", &charges)).unwrap();
+    assert_eq!(kept[0].kinds, VoucherKind::ALL);
+    assert_eq!(kept[1], standing("Cuenta", "Banco 1", &charges));
+    let (phone, bank) = (pair("Teléfono", "0999999999"), pair("Cuenta", "Banco 1"));
+
+    let invoice = billed(&desk, vec![pair("Orden", "OC-12")]).unwrap().voucher;
+    assert_eq!(invoice.extra(), [pair("Orden", "OC-12"), phone.clone(), bank.clone()]);
+    let other = billed(&desk, vec![pair("CUENTA", "Banco 2")]).unwrap().voucher;
+    assert_eq!(other.extra(), [pair("CUENTA", "Banco 2"), phone.clone()]);
+    let note = desk.draft_credit_note(&sold, "Devolucion", vec![], vec![]).unwrap().voucher;
+    assert_eq!(note.extra(), std::slice::from_ref(&phone));
+
+    let changed = desk.keep_extra_field(standing("teléfono", "0888888888", &[INVOICE])).unwrap();
+    assert_eq!((changed.len(), changed[0].value.as_str()), (2, "0888888888"));
+    let left = desk.forget_extra_field("TELÉFONO").unwrap();
+    assert_eq!(left, [standing("Cuenta", "Banco 1", &charges)]);
+    assert!(matches!(desk.forget_extra_field("Teléfono"), Err(Broken::NotInBook(_))));
+    assert_eq!(billed(&desk, vec![]).unwrap().voucher.extra(), [bank]);
+    assert_eq!(desk.drafts().unwrap()[0].voucher.extra()[1], phone);
+}
+
+#[test]
+fn a_field_the_voucher_already_gives_or_the_sri_would_not_take_is_refused() {
+    let root = a_folder();
+    let desk = a_desk(&root, SimulatedSri::default());
+    let long = "x".repeat(301);
+    for (name, value) in
+        [("Email", "a@b.ec"), (" ruc proveedor", RUC), ("Obs", "  "), ("", "x"), ("Obs", &long)]
+    {
+        assert!(billed(&desk, vec![pair(name, value)]).is_err(), "{name}");
+        assert!(desk.keep_extra_field(standing(name, value, &[])).is_err(), "{name}");
+    }
+    assert!(desk.extra_fields().unwrap().is_empty() && desk.drafts().unwrap().is_empty());
+    let fields = |count| (0..count).map(|at| pair(&format!("Campo {at}"), "valor")).collect();
+    assert!(billed(&desk, fields(14)).is_ok());
+    let refused = billed(&desk, fields(15)).unwrap_err().to_string();
+    assert!(refused.contains("16 extra fields"), "{refused}");
 }
 
 #[test]
@@ -328,7 +401,7 @@ fn a_voucher_the_sri_returns_is_filed_as_refused_with_its_reasons() {
     let filed = an_invoice(&desk);
     assert_eq!((filed.standing, &filed.messages[..]), (Standing::Refused, &[returned()][..]));
     assert_eq!(desk.check(&filed.voucher.number(), INVOICE).unwrap(), filed);
-    let note = desk.draft_credit_note(&filed.voucher.number(), "Devolucion", vec![]);
+    let note = desk.draft_credit_note(&filed.voucher.number(), "Devolucion", vec![], vec![]);
     assert!(matches!(note, Err(Broken::Refused(_))));
 }
 
@@ -364,18 +437,18 @@ fn a_credit_note_offsets_an_authorized_invoice_and_never_exceeds_it() {
     let root = a_folder();
     let desk = a_desk(&root, SimulatedSri::default());
     let sold = an_invoice(&desk).voucher;
-    let whole = desk.draft_credit_note(&sold.number(), "Devolucion", vec![]).unwrap();
+    let whole = desk.draft_credit_note(&sold.number(), "Devolucion", vec![], vec![]).unwrap();
     let note = priced(&whole.voucher);
     assert!(note.numbered.kind == VoucherKind::CreditNote && note.payments.is_empty());
     assert_eq!(note.modified.as_ref().unwrap().number, sold.number());
     assert_eq!(note.total(), priced(&sold).total());
     let more = Line { subtotal: dec!(600), ..service() };
-    let refused = desk.draft_credit_note(&sold.number(), "Devolucion", vec![more]);
+    let refused = desk.draft_credit_note(&sold.number(), "Devolucion", vec![more], vec![]);
     assert!(matches!(refused, Err(Broken::Refused(_))));
     let issued = desk.issue(&whole.draft.identifier).unwrap();
     assert_eq!((issued.standing, issued.voucher.number()), (Standing::Authorized, number(1)));
     assert_eq!(desk.check(&number(1), VoucherKind::CreditNote).unwrap(), issued);
-    let unknown = desk.draft_credit_note(&number(9), "Devolucion", vec![]);
+    let unknown = desk.draft_credit_note(&number(9), "Devolucion", vec![], vec![]);
     assert!(matches!(unknown, Err(Broken::NotInBook(_))));
 }
 
@@ -386,10 +459,10 @@ fn the_sales_add_up_what_the_sri_authorized_and_list_what_awaits_it() {
     let desk = a_desk_with(&root, sri);
     let sold = an_invoice(&desk).voucher.number();
     let issued = |previewed: crate::model::Previewed| desk.issue(&previewed.draft.identifier);
-    issued(desk.draft_credit_note(&sold, "Devolucion", vec![]).unwrap()).unwrap();
+    issued(desk.draft_credit_note(&sold, "Devolucion", vec![], vec![]).unwrap()).unwrap();
     an_invoice(&desk);
     let interest = price_line("", "Intereses", dec!(1), dec!(20), "4", dec!(0)).unwrap();
-    issued(desk.draft_debit_note(&sold, vec![interest], TRANSFER).unwrap()).unwrap();
+    issued(desk.draft_debit_note(&sold, vec![interest], TRANSFER, vec![]).unwrap()).unwrap();
     let lost = a_desk(&root, Unreachable);
     assert!(lost.issue(&a_draft(&lost)).is_err());
     let report = desk.sales(today(), today()).unwrap();
@@ -413,7 +486,8 @@ fn a_purchase_settlement_pays_a_supplier_without_ruc() {
         ..Party::default()
     };
     desk.register_client(party).unwrap();
-    let draft = desk.draft_purchase_settlement(PERSON, vec![service()], TRANSFER).unwrap().draft;
+    let draft =
+        desk.draft_purchase_settlement(PERSON, vec![service()], TRANSFER, vec![]).unwrap().draft;
     let filed = desk.issue(&draft.identifier).unwrap();
     assert_eq!(filed.standing, Standing::Authorized);
     assert_eq!(filed.voucher.party().address, address);
@@ -449,12 +523,16 @@ fn a_remission_guide_carries_what_an_invoice_sold() {
         starts_on: today(),
         ends_on,
     };
-    let backwards =
-        desk.draft_remission_guide(journey(today().yesterday().unwrap()), vec![recipient.clone()]);
+    let backwards = desk.draft_remission_guide(
+        journey(today().yesterday().unwrap()),
+        vec![recipient.clone()],
+        vec![],
+    );
     assert!(matches!(backwards, Err(Broken::Refused(_))));
     let empty = Recipient { items: vec![], ..recipient.clone() };
-    assert!(desk.draft_remission_guide(journey(today()), vec![empty]).is_err());
-    let draft = desk.draft_remission_guide(journey(today()), vec![recipient]).unwrap().draft;
+    assert!(desk.draft_remission_guide(journey(today()), vec![empty], vec![]).is_err());
+    let draft =
+        desk.draft_remission_guide(journey(today()), vec![recipient], vec![]).unwrap().draft;
     let filed = desk.issue(&draft.identifier).unwrap();
     assert_eq!(filed.standing, Standing::Authorized);
     let AnyVoucher::RemissionGuide(guide) = &filed.voucher else { panic!("a guide") };
@@ -481,7 +559,7 @@ fn a_withholding_keeps_what_was_withheld_from_a_purchase() {
         registered_on: None,
         abroad: None,
     };
-    let draft = |documents| desk.draft_withholding(CLIENT, today(), documents, false, None);
+    let draft = |documents| desk.draft_withholding(CLIENT, today(), documents, false, None, vec![]);
     let nothing = SupportDocument { retentions: vec![], ..purchase.clone() };
     assert!(matches!(draft(vec![nothing]), Err(Broken::Refused(_))));
     let filed = desk.issue(&draft(vec![purchase]).unwrap().draft.identifier).unwrap();
@@ -609,10 +687,12 @@ fn a_pending_voucher_out_of_numbers_goes_back_to_the_drafts() {
     let lost = a_desk(&root, Unreachable);
     assert!(lost.issue(&a_draft(&lost)).is_err());
     let desk = a_desk_with(&root, an_sri_holding(1..=MOST_RENUMBERINGS as u64 + 1));
+    desk.keep_extra_field(standing("Teléfono", "0999999999", &[])).unwrap();
     let taken = desk.check(&number(1), INVOICE).unwrap_err();
     assert!(taken.to_string().contains("is kept to issue later"), "{taken}");
     let [kept] = &desk.drafts().unwrap()[..] else { panic!("one draft") };
     assert_eq!(priced(&kept.draft.voucher).lines, [service()]);
+    assert!(kept.draft.voucher.extra().is_empty());
     assert!(desk.vouchers().unwrap().is_empty());
 }
 
