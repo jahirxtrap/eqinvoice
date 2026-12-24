@@ -314,6 +314,10 @@ fn reading<'a>(kind: &[u8], contents: &'a [u8], covered: &[&[u8]]) -> Judged<Rea
     let mut notes: Vec<String> = weak.then(|| WEAK_DIGEST.to_owned()).into_iter().collect();
     let token =
         signed.timestamp().and_then(|token| match read_token(token, &[signed.signature()]) {
+            Ok(token) if token.weak => {
+                notes.push(format!("its timestamp is not counted: {WEAK_DIGEST}"));
+                None
+            }
             Ok(token) => Some(token),
             Err(Fault::Broken(reason) | Fault::Unknown(reason)) => {
                 notes.push(format!("its timestamp is not counted: {reason}"));
@@ -448,9 +452,10 @@ impl<'a> Judge<'a> {
             }
         };
         found.signed_at = read.signed_at.or(declared);
+        let sound = read.token.as_ref().is_some_and(|token| !token.weak);
         found.timestamp = read.token.and_then(|token| self.stamped(token));
-        let trusted = |stamp: &&Timestamped| stamp.authority == Authority::Trusted;
-        let proven = found.timestamp.as_ref().filter(trusted).map(|stamp| stamp.at);
+        let proves = |stamp: &&Timestamped| sound && stamp.authority == Authority::Trusted;
+        let proven = found.timestamp.as_ref().filter(proves).map(|stamp| stamp.at);
         let now = Timestamp::now();
         found.algorithm = Some(read.algorithm);
         found.signer = Signer::read(read.certificate);

@@ -149,8 +149,11 @@ impl TimestampAuthority {
         }
         let token = held.get(1).ok_or_else(unreadable)?.raw;
         match read_token(token, &[content]) {
-            Ok(read) if read.nonce.as_ref() == Some(&nonce) => Ok(token.to_vec()),
-            Ok(_) => Err(self.failed("it answered another request")),
+            Ok(read) if read.nonce.as_ref() != Some(&nonce) => {
+                Err(self.failed("it answered another request"))
+            }
+            Ok(read) if read.weak => Err(self.failed("it signs with SHA-1, no longer safe")),
+            Ok(_) => Ok(token.to_vec()),
             Err(Fault::Broken(reason) | Fault::Unknown(reason)) => Err(self.failed(reason)),
         }
     }

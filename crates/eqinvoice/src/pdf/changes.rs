@@ -1,6 +1,5 @@
 use std::collections::HashSet;
 
-use lopdf::xref::XrefEntry;
 use lopdf::{Dictionary, Document, Object, ObjectId};
 
 use super::fields::{annotated, dictionary, is_shown_as_widget};
@@ -70,23 +69,20 @@ fn resolved<'a>(document: &'a Document, object: &'a Object) -> (Option<ObjectId>
     document.dereference(object).unwrap_or((None, &NOTHING))
 }
 
-/// The object a reference leads to and where it starts, when the file has it and it does not read.
-fn unread(document: &Document, object: &Object) -> Option<(ObjectId, Option<u32>)> {
+/// Whether a reference leads to an object the file says it has and that does not read here.
+fn is_unread(document: &Document, object: &Object) -> bool {
     let mut held = object;
     for _ in 0..MOST_PARENTS {
-        let id = held.as_reference().ok()?;
+        let Ok(id) = held.as_reference() else { return false };
         held = match document.objects.get(&id) {
             Some(next) => next,
             None => {
-                return match document.reference_table.get(id.0)? {
-                    XrefEntry::Normal { offset, .. } => Some((id, Some(*offset))),
-                    XrefEntry::Compressed { .. } => Some((id, None)),
-                    XrefEntry::Free | XrefEntry::UnusableFree => None,
-                };
+                let entry = document.reference_table.get(id.0);
+                return entry.is_some_and(|entry| entry.is_normal() || entry.is_compressed());
             }
         };
     }
-    held.as_reference().ok().map(|id| (id, None))
+    held.as_reference().is_ok()
 }
 
 fn is_plain(held: &Object) -> bool {
@@ -176,8 +172,7 @@ impl<'a> Comparison<'a> {
 
     fn run(mut self) -> HashSet<LaterChange> {
         while let Some(Pair { role, then, now }) = self.left.pop() {
-            let (was, is) = (unread(self.then, then), unread(self.now, now));
-            if was != is || is.is_some_and(|(_, start)| start.is_none()) {
+            if is_unread(self.then, then) || is_unread(self.now, now) {
                 self.found.insert(LaterChange::Content);
                 continue;
             }

@@ -406,6 +406,48 @@ fn a_part_that_does_not_read_here_is_told_since_it_may_elsewhere() {
 }
 
 #[test]
+fn a_part_that_never_read_here_is_told_once_something_is_added() {
+    let mut start = 0;
+    let prepared = edited(&agreement(), |update| {
+        let drawing = update.add(a_drawing("PAY 1"));
+        let first = page(&agreement(), 1);
+        let own = update.edited(first).unwrap().get(b"Contents").unwrap().clone();
+        update.edited(first).unwrap().set("Contents", vec![own, drawing.into()]);
+        start = drawing.0;
+    });
+    let entry = format!("{start} 0 obj");
+    let at = prepared.windows(entry.len()).rposition(|held| held == entry.as_bytes()).unwrap();
+    let listed = format!("{at:010} 00000 n");
+    let index = prepared.windows(listed.len()).position(|held| held == listed.as_bytes()).unwrap();
+    let mut beyond = prepared.clone();
+    beyond[index..index + 10].copy_from_slice(b"0000090000");
+    let file = signed_by(&beyond, &asked(), &maria());
+    assert!(judged(&file)[0].covers_document);
+    let added = edited(&file, |update| {
+        update.add(dictionary! { "Unused" => true });
+    });
+    assert_eq!(changes(&added), [LaterChange::Content]);
+}
+
+#[test]
+fn an_expired_certificate_stands_only_on_a_sound_timestamp() {
+    let judge = |name| {
+        let trusted = [fixture("old-root.pem")];
+        let [own] = verify(&fixture(name), None, &trusted).unwrap().try_into().unwrap();
+        assert_eq!(own.integrity, Integrity::Intact);
+        own
+    };
+    let sound = judge("expired-stamped.pdf");
+    assert_eq!((sound.in_force, sound.authority), (true, Authority::Trusted));
+    assert_eq!((sound.timestamp.unwrap().authority, sound.detail), (Authority::Trusted, None));
+    let weak = judge("expired-weakly-stamped.pdf");
+    assert_eq!((weak.in_force, weak.timestamp), (false, None));
+    assert!(weak.detail.unwrap().contains("SHA-1"));
+    let untrusted = &verify(&fixture("expired-stamped.pdf"), None, &[]).unwrap()[0];
+    assert!(!untrusted.in_force && untrusted.timestamp.is_some());
+}
+
+#[test]
 fn a_file_whose_index_was_broken_later_is_not_taken_as_it_says() {
     let file = signed_by(&agreement(), &asked(), &maria());
     let broken = [&file[..], b"\nstartxref\n999999\n%%EOF\n"].concat();

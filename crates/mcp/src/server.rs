@@ -59,7 +59,8 @@ const INSTRUCTIONS: &str = "Two kinds of work with the user's own electronic sig
     document is still what was signed; authority, whether who issued the certificate is one the \
     user trusts, unknown not being a fault; and later_changes, what was added after each \
     signature, where form_fields, annotations and content deserve the user's attention, and \
-    signatures are whoever else signed it, so tell the user every name. Whether a \
+    signatures are whoever else signed it, so tell the user every name. Only covers_document says \
+    that nothing at all was added. Whether a \
     certificate was revoked is never asked, and saying so is part of the answer.";
 
 /// What a tool does to the book and whether it asks beyond this machine.
