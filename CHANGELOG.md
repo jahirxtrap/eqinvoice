@@ -1,7 +1,3 @@
-- Added signing for PDF documents, such as contracts, with a .p12 of any authority and any country: a PAdES signature over a preview approved first, with the original and the signatures it already has left as they are
-- Added verification of signed PDFs: who signed and when, whether the document is still what they signed, what changed since and whether their authority is one you trust
-- Added `preview_pdf_signature`, `sign_pdf` and `verify_pdf` to the MCP server, and `eqinvoice.pdf` to the library
-- Added a stamp with a QR code, in 14 languages or your own words, placed where you say or in a field the PDF came with
-- Added an optional timestamping authority, which proves when a PDF was signed
-- Added elliptic curve signatures, for PDFs; vouchers keep asking for an RSA one, as the SRI does
-- Updated the plugin's book folder to be optional: only the vouchers need it
+- Updated the stamp of a signed PDF: smaller and with no frame, as wide as the name needs, and with the date inside its QR code; a stamp without the code still writes it
+- Fixed who a PDF's signature identifies: their identity card, passport or tax number, with its kind and country, and never a number their authority uses for itself. `signer.identification` is now `signer.identifications`, and the authority's own number goes in `signer.subject_serial`
+- Fixed the signer's organization, which named the authority that issued the certificate as if they worked there

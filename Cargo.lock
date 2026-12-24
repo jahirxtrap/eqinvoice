@@ -639,7 +639,7 @@ dependencies = [
 
 [[package]]
 name = "eqinvoice"
-version = "2.2.0"
+version = "2.2.1"
 dependencies = [
  "aws-lc-rs",
  "base64 0.23.1",
@@ -674,7 +674,7 @@ dependencies = [
 
 [[package]]
 name = "eqinvoice-mcp"
-version = "2.2.0"
+version = "2.2.1"
 dependencies = [
  "base64 0.23.1",
  "eqinvoice",
@@ -694,7 +694,7 @@ dependencies = [
 
 [[package]]
 name = "eqinvoice-python"
-version = "2.2.0"
+version = "2.2.1"
 dependencies = [
  "eqinvoice",
  "eqinvoice-mcp",
