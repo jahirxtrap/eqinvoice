@@ -1,5 +1,7 @@
-- Added extra fields to every draft of the MCP server, for its additional information, such as an order number
-- Added `keep_extra_field`, `list_extra_fields` and `forget_extra_field`, for the fields every new draft carries, such as a phone or how to pay, on every kind or only some
-- Updated a voucher with more extra fields than the SRI takes to be refused; the ones left over, the system provider's RUC first, were dropped without a word
-- Fixed the A4 page to print every extra field when they do not fit beside the totals
-- Fixed the extra fields of the same name to all read back, not only the last
+- Added signing for PDF documents, such as contracts, with a .p12 of any authority and any country: a PAdES signature over a preview approved first, with the original and the signatures it already has left as they are
+- Added verification of signed PDFs: who signed and when, whether the document is still what they signed, what changed since and whether their authority is one you trust
+- Added `preview_pdf_signature`, `sign_pdf` and `verify_pdf` to the MCP server, and `eqinvoice.pdf` to the library
+- Added a stamp with a QR code, in 14 languages or your own words, placed where you say or in a field the PDF came with
+- Added an optional timestamping authority, which proves when a PDF was signed
+- Added elliptic curve signatures, for PDFs; vouchers keep asking for an RSA one, as the SRI does
+- Updated the plugin's book folder to be optional: only the vouchers need it
