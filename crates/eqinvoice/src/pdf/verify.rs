@@ -14,7 +14,7 @@ use super::asn1::Element;
 use super::changes::since;
 use super::cms::{Fault, Signed, broken, unknown};
 use super::fields::{Fields, SignatureField, made_of, text};
-use super::keys::{Algorithm, Check, Hash};
+use super::keys::{Algorithm, Check, Hash, WEAK};
 use super::revision::open;
 use super::timestamp::{Token, read_token};
 use crate::certificate::Signer;
@@ -79,7 +79,7 @@ pub struct PdfSignature {
     pub detail: Option<String>,
     pub signer: Option<Signer>,
     pub authority: Authority,
-    /// Whether its certificate was in force when it was signed.
+    /// Whether its certificate was in force when a trusted timestamp proves, or else is today.
     pub in_force: bool,
     /// When its signer's own clock says it was signed.
     #[cfg_attr(feature = "schema", schemars(with = "Option<Instant>"))]
@@ -259,7 +259,30 @@ struct Reading<'a> {
     along: Vec<&'a [u8]>,
     signed_at: Option<Timestamp>,
     token: Option<Token<'a>>,
-    detail: Option<String>,
+    /// What weakens it, though it holds.
+    notes: Vec<String>,
+}
+
+const WEAK_DIGEST: &str = "its digest, SHA-1, is no longer safe";
+
+/// Whether a certificate was in force, and why that is not proven or not so.
+fn standing(
+    signer: &Signer,
+    proven: Option<Timestamp>,
+    claimed: Option<Timestamp>,
+    now: Timestamp,
+) -> (bool, Option<&'static str>) {
+    let within = |at: Timestamp| (signer.valid_from..=signer.valid_until).contains(&at);
+    match (proven, claimed) {
+        (Some(at), _) if within(at) => (true, None),
+        (Some(_), _) => (false, Some("its certificate was not in force when it was signed")),
+        (None, _) if within(now) => (true, None),
+        (None, Some(at)) if within(at) => (
+            false,
+            Some("its certificate has expired, and only its signer's clock says it signed before"),
+        ),
+        (None, _) => (false, Some("its certificate is not in force")),
+    }
 }
 
 fn reading<'a>(kind: &[u8], contents: &'a [u8], covered: &[&[u8]]) -> Judged<Reading<'a>> {
@@ -271,8 +294,8 @@ fn reading<'a>(kind: &[u8], contents: &'a [u8], covered: &[&[u8]]) -> Judged<Rea
             certificate: token.certificate,
             along: token.certificates.clone(),
             signed_at: Some(token.at),
+            notes: token.weak.then(|| WEAK_DIGEST.to_owned()).into_iter().collect(),
             token: Some(token),
-            detail: None,
         });
     }
     let signed = Signed::read(contents).ok_or_else(unreadable)?;
@@ -287,13 +310,13 @@ fn reading<'a>(kind: &[u8], contents: &'a [u8], covered: &[&[u8]]) -> Judged<Rea
     } else {
         return Err(unknown("it is made in a format this does not check"));
     };
-    let mut detail =
-        algorithm.contains("SHA-1").then(|| "its digest, SHA-1, is no longer safe".to_owned());
+    let weak = kind == DIGESTED || algorithm.contains(WEAK);
+    let mut notes: Vec<String> = weak.then(|| WEAK_DIGEST.to_owned()).into_iter().collect();
     let token =
         signed.timestamp().and_then(|token| match read_token(token, &[signed.signature()]) {
             Ok(token) => Some(token),
             Err(Fault::Broken(reason) | Fault::Unknown(reason)) => {
-                detail = Some(format!("its timestamp is not counted: {reason}"));
+                notes.push(format!("its timestamp is not counted: {reason}"));
                 None
             }
         });
@@ -303,7 +326,7 @@ fn reading<'a>(kind: &[u8], contents: &'a [u8], covered: &[&[u8]]) -> Judged<Rea
         along: signed.certificates.clone(),
         signed_at: signed.signing_time(),
         token,
-        detail,
+        notes,
     })
 }
 
@@ -368,6 +391,18 @@ impl<'a> Judge<'a> {
         }
     }
 
+    /// A timestamp and its authority, trusted only with a certificate in force that very moment.
+    fn stamped(&self, token: Token) -> Option<Timestamped> {
+        let Token { at, certificate, certificates, .. } = token;
+        let signer = Signer::read(certificate)?;
+        let in_force = (signer.valid_from..=signer.valid_until).contains(&at);
+        let authority = match vouched(certificate, &certificates, &self.trusted, at) {
+            Authority::Trusted if !in_force => Authority::Unknown,
+            authority => authority,
+        };
+        Some(Timestamped { at, signer, authority })
+    }
+
     /// The signature on its own and, if it holds, where its revision ends and what its field was.
     fn judged(&self, field: &SignatureField, held: &Dictionary) -> (PdfSignature, Option<Held>) {
         let contents = held.get_deref(b"Contents", self.document).and_then(Object::as_str);
@@ -413,21 +448,21 @@ impl<'a> Judge<'a> {
             }
         };
         found.signed_at = read.signed_at.or(declared);
-        let at = read.token.as_ref().map(|token| token.at).or(found.signed_at);
-        let at = at.unwrap_or_else(Timestamp::now);
-        found.detail = read.detail;
+        found.timestamp = read.token.and_then(|token| self.stamped(token));
+        let trusted = |stamp: &&Timestamped| stamp.authority == Authority::Trusted;
+        let proven = found.timestamp.as_ref().filter(trusted).map(|stamp| stamp.at);
+        let now = Timestamp::now();
         found.algorithm = Some(read.algorithm);
         found.signer = Signer::read(read.certificate);
-        found.in_force = found
-            .signer
-            .as_ref()
-            .is_some_and(|signer| (signer.valid_from..=signer.valid_until).contains(&at));
-        found.authority = vouched(read.certificate, &read.along, &self.trusted, at);
-        found.timestamp = read.token.and_then(|token| {
-            let Token { at, certificate, certificates, .. } = token;
-            let authority = vouched(certificate, &certificates, &self.trusted, at);
-            Some(Timestamped { at, signer: Signer::read(certificate)?, authority })
-        });
+        found.authority =
+            vouched(read.certificate, &read.along, &self.trusted, proven.unwrap_or(now));
+        let mut notes = read.notes;
+        if let Some(signer) = &found.signer {
+            let (in_force, why) = standing(signer, proven, found.signed_at, now);
+            found.in_force = in_force;
+            notes.extend(why.map(str::to_owned));
+        }
+        found.detail = (!notes.is_empty()).then(|| notes.join("; "));
         found.covers_document = revision.is_ok_and(|held| matches!(held.then, Cow::Borrowed(_)));
         (found, Some(kept))
     }
@@ -461,6 +496,33 @@ pub fn verify(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_certificate_is_in_force_by_what_is_proven_and_not_by_what_its_signer_says() {
+        let at = |text: &str| text.parse::<Timestamp>().unwrap();
+        let signer = Signer {
+            name: "Ana".into(),
+            identification: None,
+            organization: None,
+            issuer: "Example CA".into(),
+            serial: "1".into(),
+            valid_from: at("2024-01-01T00:00:00Z"),
+            valid_until: at("2026-01-01T00:00:00Z"),
+        };
+        let (during, after) = (at("2025-06-01T00:00:00Z"), at("2027-06-01T00:00:00Z"));
+        let judged = |proven, claimed, now| standing(&signer, proven, claimed, now);
+        assert_eq!(judged(None, Some(during), during), (true, None));
+        assert_eq!(judged(Some(during), Some(after), after), (true, None));
+        for (proven, claimed, why) in [
+            (None, Some(during), "only its signer's clock"),
+            (None, Some(after), "not in force"),
+            (None, None, "not in force"),
+            (Some(after), Some(during), "not in force when it was signed"),
+        ] {
+            let (in_force, said) = judged(proven, claimed, after);
+            assert!(!in_force && said.unwrap().contains(why));
+        }
+    }
 
     #[test]
     fn a_pdf_date_reads_with_its_offset_or_in_utc() {

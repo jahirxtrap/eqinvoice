@@ -1,8 +1,9 @@
 use std::collections::HashSet;
 
+use lopdf::xref::XrefEntry;
 use lopdf::{Dictionary, Document, Object, ObjectId};
 
-use super::fields::{annotated, dictionary};
+use super::fields::{annotated, dictionary, is_shown_as_widget};
 use super::verify::LaterChange;
 
 static NOTHING: Object = Object::Null;
@@ -69,6 +70,25 @@ fn resolved<'a>(document: &'a Document, object: &'a Object) -> (Option<ObjectId>
     document.dereference(object).unwrap_or((None, &NOTHING))
 }
 
+/// The object a reference leads to and where it starts, when the file has it and it does not read.
+fn unread(document: &Document, object: &Object) -> Option<(ObjectId, Option<u32>)> {
+    let mut held = object;
+    for _ in 0..MOST_PARENTS {
+        let id = held.as_reference().ok()?;
+        held = match document.objects.get(&id) {
+            Some(next) => next,
+            None => {
+                return match document.reference_table.get(id.0)? {
+                    XrefEntry::Normal { offset, .. } => Some((id, Some(*offset))),
+                    XrefEntry::Compressed { .. } => Some((id, None)),
+                    XrefEntry::Free | XrefEntry::UnusableFree => None,
+                };
+            }
+        };
+    }
+    held.as_reference().ok().map(|id| (id, None))
+}
+
 fn is_plain(held: &Object) -> bool {
     !matches!(held, Object::Array(_) | Object::Dictionary(_) | Object::Stream(_))
 }
@@ -98,8 +118,7 @@ fn is_signed(document: &Document, field: &Dictionary) -> bool {
 }
 
 fn is_widget(held: &Dictionary) -> bool {
-    let subtype = held.get(b"Subtype").and_then(Object::as_name);
-    subtype.is_ok_and(|subtype| subtype == b"Widget") || held.has(b"FT")
+    is_shown_as_widget(held) || held.has(b"FT")
 }
 
 /// Whether a page shows a field that takes anything but a signature.
@@ -157,6 +176,11 @@ impl<'a> Comparison<'a> {
 
     fn run(mut self) -> HashSet<LaterChange> {
         while let Some(Pair { role, then, now }) = self.left.pop() {
+            let (was, is) = (unread(self.then, then), unread(self.now, now));
+            if was != is || is.is_some_and(|(_, start)| start.is_none()) {
+                self.found.insert(LaterChange::Content);
+                continue;
+            }
             let ((then_id, then), (now_id, now)) =
                 (resolved(self.then, then), resolved(self.now, now));
             if let (Some(then_id), Some(now_id)) = (then_id, now_id) {
@@ -285,13 +309,17 @@ impl<'a> Comparison<'a> {
         }
         for id in after.difference(&before) {
             let change = match self.now.get_object(*id) {
-                Ok(Object::Dictionary(_)) if self.signed.contains(id) => LaterChange::Signatures,
+                Ok(Object::Dictionary(held))
+                    if self.signed.contains(id)
+                        && (role == Role::Fields || is_shown_as_widget(held)) =>
+                {
+                    LaterChange::Signatures
+                }
                 Ok(Object::Dictionary(held)) if role == Role::Fields || is_widget(held) => {
                     LaterChange::FormFields
                 }
                 Ok(Object::Dictionary(_)) => LaterChange::Annotations,
-                Ok(Object::Null) | Err(_) => continue,
-                Ok(_) => LaterChange::Content,
+                Ok(_) | Err(_) => LaterChange::Content,
             };
             self.found.insert(change);
         }

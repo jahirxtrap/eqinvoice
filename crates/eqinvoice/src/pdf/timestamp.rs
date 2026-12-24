@@ -13,7 +13,7 @@ use super::asn1::{
     Element, GENERALIZED_TIME, INTEGER, OCTET_STRING, SEQUENCE, der, integer, sequence, yes,
 };
 use super::cms::{Fault, Signed, broken, unknown};
-use super::keys::{Algorithm, Hash};
+use super::keys::{Algorithm, Hash, WEAK};
 use crate::errors::{Error, Result, unstamped};
 use crate::http::{TIMEOUT, agent, read};
 
@@ -48,6 +48,8 @@ pub struct Token<'a> {
     pub certificate: &'a [u8],
     pub certificates: Vec<&'a [u8]>,
     pub algorithm: String,
+    /// Whether what it stamps is digested with SHA-1.
+    pub weak: bool,
     nonce: Option<Vec<u8>>,
 }
 
@@ -81,6 +83,7 @@ pub fn read_token<'a>(token: &'a [u8], content: &[&[u8]]) -> std::result::Result
         at: at.ok_or_else(unreadable)?,
         certificate,
         certificates: signed.certificates.clone(),
+        weak: hash == Hash::Sha1 || algorithm.contains(WEAK),
         algorithm,
         nonce: nonce.map(|nonce| nonce.raw.to_vec()),
     })

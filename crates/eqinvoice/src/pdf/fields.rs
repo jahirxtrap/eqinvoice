@@ -83,6 +83,9 @@ impl Fields {
                 listed(document, held, b"Kids").into_iter().partition(|kid| {
                     document.get_dictionary(*kid).is_ok_and(|kid| kid.has(b"T") || kid.has(b"Kids"))
                 });
+            let shown =
+                |kid: &ObjectId| document.get_dictionary(*kid).is_ok_and(is_shown_as_widget);
+            let widgets: Vec<_> = widgets.into_iter().filter(shown).collect();
             if inner.is_empty() && kind == SIGNATURE {
                 fields.signatures.push(SignatureField {
                     id: node.id,
@@ -122,8 +125,17 @@ pub fn made_of(document: &Document, field: &SignatureField) -> HashSet<ObjectId>
         let held = document.get_dictionary(id).and_then(|held| held.get(b"Parent"));
         next = held.and_then(Object::as_reference).ok();
     }
-    found.extend(&field.widgets);
+    found.extend(field.widgets.iter().filter(|widget| {
+        document.get_dictionary(**widget).is_ok_and(|held| {
+            let above = held.get(b"Parent").and_then(Object::as_reference);
+            is_shown_as_widget(held) && above.is_ok_and(|above| above == field.id)
+        })
+    }));
     found
+}
+
+pub fn is_shown_as_widget(held: &Dictionary) -> bool {
+    held.get(b"Subtype").and_then(Object::as_name).is_ok_and(|subtype| subtype == b"Widget")
 }
 
 /// The page each annotation is on.

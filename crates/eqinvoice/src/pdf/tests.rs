@@ -370,6 +370,42 @@ fn a_drawing_hung_on_a_signature_that_holds_is_not_part_of_it() {
 }
 
 #[test]
+fn a_note_named_by_a_field_is_still_a_note_once_the_field_is_signed() {
+    let file = signed_by(&fixture("form.pdf"), &asked(), &maria());
+    let client = Fields::read(&open(&file, None).unwrap()).signatures[0].id;
+    let noted = edited(&file, |update| {
+        let look = update.add(a_drawing("over the text"));
+        let note = update.add(dictionary! {
+            "Type" => "Annot",
+            "Subtype" => "FreeText",
+            "Parent" => client,
+            "AP" => dictionary! { "N" => look },
+        });
+        update.edited(client).unwrap().set("Kids", vec![Object::from(note)]);
+        update.annotate(page(&file, 1), note).unwrap();
+    });
+    let both = signed_by(&noted, &in_field("Client"), &credential("two-keys.p12"));
+    let told = judged(&both);
+    let first = told.iter().find(|held| !held.covers_document).unwrap();
+    assert!(first.later_changes.contains(&LaterChange::Annotations));
+}
+
+#[test]
+fn a_part_that_does_not_read_here_is_told_since_it_may_elsewhere() {
+    let file = signed_by(&agreement(), &asked(), &maria());
+    let noted = edited(&file, |update| {
+        let note = update.add(dictionary! { "Type" => "Annot", "Subtype" => "FreeText" });
+        update.annotate(page(&file, 1), note).unwrap();
+    });
+    let written = b"/Subtype/FreeText>>";
+    let at = noted.windows(written.len()).rposition(|held| held == written).unwrap();
+    let mut unread = noted.clone();
+    unread[at + 8] = b'(';
+    assert_ne!(noted, unread);
+    assert_eq!(changes(&unread), [LaterChange::Content]);
+}
+
+#[test]
 fn a_file_whose_index_was_broken_later_is_not_taken_as_it_says() {
     let file = signed_by(&agreement(), &asked(), &maria());
     let broken = [&file[..], b"\nstartxref\n999999\n%%EOF\n"].concat();

@@ -216,7 +216,7 @@ impl<'a> Signed<'a> {
             .ok_or_else(|| unknown("its algorithm is not one this checks"))?;
         let Some(attributes) = self.attributes else {
             return match check.passes(public, &content.concat(), &self.signature) {
-                true => Ok(check.name),
+                true => Ok(check.name(self.hash)),
                 false => Err(broken("the document is not the one that was signed")),
             };
         };
@@ -238,6 +238,6 @@ impl<'a> Signed<'a> {
         if !self.names(certificate) {
             return Err(broken("it names another certificate as its signer's"));
         }
-        Ok(check.name)
+        Ok(check.name(self.hash))
     }
 }

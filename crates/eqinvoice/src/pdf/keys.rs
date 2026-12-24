@@ -23,6 +23,8 @@ const P256: &[u8] = &oid!(raw 1.2.840.10045.3.1.7);
 const P384: &[u8] = &oid!(raw 1.3.132.0.34);
 const P521: &[u8] = &oid!(raw 1.3.132.0.35);
 const UNSAID_SALT: u16 = 20;
+/// The name of the digest two documents can be made to share.
+pub const WEAK: &str = "SHA-1";
 
 /// How a document or a certificate is digested.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,7 +46,7 @@ struct HashFacts {
 const HASHES: [HashFacts; 4] = [
     HashFacts {
         hash: Hash::Sha1,
-        name: "SHA-1",
+        name: WEAK,
         oid: &oid!(raw 1.3.14.3.2.26),
         with_rsa: &oid!(raw 1.2.840.113549.1.1.5),
         with_ecdsa: &oid!(raw 1.2.840.10045.4.1),
@@ -196,11 +198,11 @@ fn plain(hash: Hash) -> Verifier {
     (Box::new(verifier), "RSA")
 }
 
-/// What one signature is checked with, and its name.
+/// What one signature is checked with.
 pub struct Check {
     verifier: Box<dyn VerificationAlgorithm>,
     pub hash: Hash,
-    pub name: String,
+    named: &'static str,
 }
 
 impl Check {
@@ -228,10 +230,37 @@ impl Check {
             EDWARDS => (Box::new(ED25519), "Ed25519"),
             _ => return None,
         };
-        Some(Self { verifier, hash, name: format!("{named}, {}", hash.facts().name) })
+        Some(Self { verifier, hash, named })
+    }
+
+    /// Its name with the digest it stands on, the content's own when that is the weak one.
+    pub fn name(&self, digest: Option<Hash>) -> String {
+        let shown = digest.filter(|digest| *digest == Hash::Sha1).unwrap_or(self.hash);
+        format!("{}, {}", self.named, shown.facts().name)
     }
 
     pub fn passes(&self, public: &SubjectPublicKeyInfo, message: &[u8], signature: &[u8]) -> bool {
         self.verifier.verify_sig(&public.subject_public_key.data, message, signature).is_ok()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use x509_parser::prelude::{FromDer, X509Certificate};
+
+    use super::*;
+    use crate::credential::simulated_credential;
+
+    #[test]
+    fn a_weak_digest_is_named_whatever_the_key_signs_with() {
+        let credential = simulated_credential("Ana").unwrap();
+        let (_, held) = X509Certificate::from_der(credential.certificate()).unwrap();
+        let written = Scheme::Rsa.identifier();
+        let signed = Algorithm::read(Element::read(&written).unwrap()).unwrap();
+        let named = |digest| {
+            Check::of(held.public_key(), &signed, Some(digest)).unwrap().name(Some(digest))
+        };
+        assert_eq!(named(Hash::Sha256), "RSA, SHA-256");
+        assert_eq!(named(Hash::Sha1), "RSA, SHA-1");
     }
 }
