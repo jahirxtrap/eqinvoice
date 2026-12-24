@@ -481,7 +481,9 @@ pub struct PreviewPdf {
     #[schemars(description = "Millimetres from the page's top edge to the stamp, with x_mm")]
     pub y_mm: Option<f64>,
     #[serde(default)]
-    #[schemars(description = "The stamp's width in millimetres; 70 if absent")]
+    #[schemars(
+        description = "The stamp's width in millimetres; if absent what its words need, up to 55"
+    )]
     pub width_mm: Option<f64>,
     #[serde(default = "yes")]
     #[schemars(description = "False leaves the QR code out, for a stamp of words alone")]

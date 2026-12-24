@@ -10,7 +10,7 @@ mod stamp;
 mod timestamp;
 mod verify;
 
-pub use crate::certificate::Signer;
+pub use crate::certificate::{Identification, IdentificationKind, Signer};
 pub use place::{Placement, SignatureRequest};
 pub use stamp::{StampWords, stamp_languages, stamp_words};
 pub use timestamp::TimestampAuthority;

@@ -60,7 +60,8 @@ const INSTRUCTIONS: &str = "Two kinds of work with the user's own electronic sig
     user trusts, unknown not being a fault; and later_changes, what was added after each \
     signature, where form_fields, annotations and content deserve the user's attention, and \
     signatures are whoever else signed it, so tell the user every name. Only covers_document says \
-    that nothing at all was added. Whether a \
+    that nothing at all was added. A signer's identifications are what to compare with the \
+    documents the text gives; subject_serial is only a number of their authority. Whether a \
     certificate was revoked is never asked, and saying so is part of the answer.";
 
 /// What a tool does to the book and whether it asks beyond this machine.

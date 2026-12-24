@@ -12,6 +12,20 @@ class Authority(StrEnum):
     UNKNOWN = "unknown"
     SELF_SIGNED = "self_signed"
 
+class IdentificationKind(StrEnum):
+    PASSPORT = "passport"
+    IDENTITY_CARD = "identity_card"
+    PERSONAL_NUMBER = "personal_number"
+    TAX_NUMBER = "tax_number"
+    ELECTRONIC_IDENTITY = "electronic_identity"
+    VAT_NUMBER = "vat_number"
+    TRADE_REGISTER = "trade_register"
+    PAYMENT_PROVIDER = "payment_provider"
+    LEGAL_ENTITY = "legal_entity"
+    ECONOMIC_OPERATOR = "economic_operator"
+    EXCISE_NUMBER = "excise_number"
+    LOCAL_SCHEME = "local_scheme"
+
 class Integrity(StrEnum):
     INTACT = "intact"
     ALTERED = "altered"
@@ -23,6 +37,14 @@ class LaterChange(StrEnum):
     ANNOTATIONS = "annotations"
     TAGS = "tags"
     CONTENT = "content"
+
+@dataclass(frozen=True)
+class Identification:
+    """A document or number a certificate identifies its signer by, or their company."""
+
+    kind: IdentificationKind
+    country: str | None
+    number: str
 
 @dataclass(frozen=True)
 class PdfPreview:
@@ -86,7 +108,8 @@ class Signer:
     """Whose a certificate is, from any authority of any country."""
 
     name: str
-    identification: str | None
+    identifications: tuple[Identification, ...]
+    subject_serial: str | None
     organization: str | None
     issuer: str
     serial: str

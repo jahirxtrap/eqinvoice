@@ -82,9 +82,11 @@ fn an_approved_preview_is_signed_over_the_untouched_original() {
     assert!(is_preview(&shown.document) && !is_preview(&original));
     assert_eq!(judged(&shown.document), []);
     assert_eq!((shown.signer.name.as_str(), shown.pages), ("Мария Иванова", 2));
-    assert_eq!(shown.signer.identification.as_deref(), Some("PASZZ-00000001"));
+    let [passport] = &shown.signer.identifications[..] else { panic!("{:?}", shown.signer) };
+    assert_eq!((passport.kind, &*passport.number), (IdentificationKind::Passport, "00000001"));
+    assert_eq!((passport.country.as_deref(), &shown.signer.subject_serial), (Some("ZZ"), &None));
     let placement = shown.placement.unwrap();
-    assert_eq!((placement.page, placement.width_mm), (2, 70.0));
+    assert!(placement.page == 2 && placement.width_mm < 55.0);
 
     let later = now().checked_add(jiff::Span::new().hours(1)).unwrap();
     let file = sign_preview(&shown.document, &maria(), &later, None, None).unwrap();

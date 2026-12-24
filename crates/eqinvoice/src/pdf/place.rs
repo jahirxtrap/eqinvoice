@@ -10,7 +10,7 @@ use super::stamp::{Room, Stamp, StampWords, stamp_words};
 use crate::errors::{Result, unsignable};
 
 const DEFAULT_LANGUAGE: &str = "en";
-const DEFAULT_WIDTH_MM: f64 = 70.0;
+const WIDEST_MM: f64 = 55.0;
 const LEAST_WIDTH_MM: f64 = 25.0;
 const MARGIN: f64 = 15.0 * POINTS_PER_MM;
 const GAP: f64 = 2.0 * POINTS_PER_MM;
@@ -195,9 +195,11 @@ impl Place {
             Some(_) => {
                 return Err(unsignable(format!("a stamp is at least {LEAST_WIDTH_MM} mm wide")));
             }
-            None => exact(DEFAULT_WIDTH_MM)?.min(wide - 2.0 * MARGIN).max(least),
+            None => exact(WIDEST_MM)?.min(wide - 2.0 * MARGIN).max(least),
         };
         let stamp = draw(Room { width, height: None, scale: 1.0, qr: request.qr })?;
+        let stamp = if request.width_mm.is_none() { stamp.snug() } else { stamp };
+        let width = stamp.width;
         let taken = |field: &SignatureField| -> Vec<Area> {
             let seen = |id: &ObjectId| {
                 let widget = opened.document.get_dictionary(*id).ok()?;

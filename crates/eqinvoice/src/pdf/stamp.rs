@@ -13,20 +13,18 @@ use crate::errors::{Error, Result, unsignable, unusable};
 const WORDS: &str = include_str!("../../labels/stamp.json");
 const NOTO_SANS: &[u8] = include_bytes!("../../fonts/NotoSans-Regular.ttf");
 const FONT: Name = Name(b"F1");
-const PADDING: f64 = 6.0;
-const LEADING: f64 = 1.3;
-const CODE_SIDE: f64 = 60.0;
-const LEAST_CODE_SIDE: f64 = 36.0;
-const CODE_SHARE: f64 = 0.3;
-const CODE_GAP: f64 = 8.0;
+const PADDING: f64 = 2.0;
+const LEADING: f64 = 1.2;
+const CODE_SIDE: f64 = 37.0;
+const LEAST_MODULE: f64 = 0.8;
+const CODE_SHARE: f64 = 0.4;
+const CODE_GAP: f64 = 5.0;
 const MOST_MODULES: usize = 57;
-const NAME_SIZE: f64 = 10.0;
-const TEXT_SIZE: f64 = 7.0;
+const NAME_SIZE: f64 = 9.0;
+const TEXT_SIZE: f64 = 6.0;
 const NAME_SHADE: f32 = 0.0;
 const TEXT_SHADE: f32 = 0.25;
-const FRAME_SHADE: f32 = 0.5;
-const FRAME_WIDTH: f32 = 0.6;
-const PREVIEW_SHADE: f32 = 0.82;
+const PREVIEW_SHADE: f32 = 0.68;
 const PREVIEW_REACH: f64 = 0.92;
 /// The scripts whose letters join or change order, which are not drawn one after another.
 const COMPOSED: &[(u32, u32)] = &[
@@ -189,7 +187,7 @@ fn labelled(label: &str, held: Option<&str>) -> Option<String> {
 
 impl Said<'_> {
     /// What the QR code reads as; a reason and a place too long to be read there are left out.
-    fn coded(&self, preview: Option<&str>) -> Option<QrModules> {
+    fn coded(&self, preview: Option<&str>, fits: impl Fn(&QrModules) -> bool) -> Option<QrModules> {
         let words = self.words;
         let mut lines: Vec<String> = preview.map(str::to_owned).into_iter().collect();
         lines.extend(labelled(&words.signed_by, Some(self.name)));
@@ -198,28 +196,39 @@ impl Said<'_> {
         let short = lines.join("\n");
         lines.extend(labelled(&words.reason, self.reason));
         lines.extend(labelled(&words.location, self.location));
-        let whole = QrModules::new(&lines.join("\n")).ok();
-        whole
-            .filter(|code| code.count() <= MOST_MODULES)
-            .or_else(|| QrModules::new(&short).ok().filter(|code| code.count() <= MOST_MODULES))
+        let held = |text: &str| {
+            let code = QrModules::new(text).ok()?;
+            (code.count() <= MOST_MODULES && fits(&code)).then_some(code)
+        };
+        held(&lines.join("\n")).or_else(|| held(&short))
     }
 }
 
 impl Room {
-    /// The side of the code this room takes, or None when it would be too small to be read.
-    fn code_side(&self) -> Option<f64> {
+    /// The code this room takes, of one size in the preview and once signed, if it can be read.
+    fn code(&self, said: &Said, preview: bool) -> Option<Code> {
+        if !self.qr {
+            return None;
+        }
         let high = self.height.map_or(f64::INFINITY, |height| height - 2.0 * PADDING);
-        let side = (self.width * CODE_SHARE).min(CODE_SIDE * self.scale).min(high);
-        (self.qr && side >= LEAST_CODE_SIDE * self.scale).then_some(side)
+        let most = (self.width * CODE_SHARE).min(high);
+        let least = |code: &QrModules| code.count() as f64 * LEAST_MODULE * self.scale;
+        let fits = |code: &QrModules| least(code) <= most;
+        let warned = said.coded(Some(&drawable(&said.words.preview)), fits)?;
+        let side = least(&warned).max(CODE_SIDE * self.scale).min(most);
+        let modules = if preview { warned } else { said.coded(None, fits)? };
+        Some(Code { modules, side })
     }
 }
 
 impl Stamp {
     pub fn new(said: &Said, room: Room, font: Option<&Path>, preview: bool) -> Result<Self> {
+        let code = room.code(said, preview);
+        let uncoded = code.is_none().then(|| said.at.to_owned());
         let paragraphs = [
             (Some(drawable(&said.words.signed_by)), TEXT_SIZE, TEXT_SHADE),
             (Some(drawable(said.name)), NAME_SIZE, NAME_SHADE),
-            (Some(said.at.to_owned()), TEXT_SIZE, TEXT_SHADE),
+            (uncoded, TEXT_SIZE, TEXT_SHADE),
             (labelled(&said.words.reason, said.reason), TEXT_SIZE, TEXT_SHADE),
             (labelled(&said.words.location, said.location), TEXT_SIZE, TEXT_SHADE),
         ];
@@ -227,9 +236,6 @@ impl Stamp {
         let held = paragraphs.iter().filter_map(|(text, ..)| text.as_deref());
         let letters: String = held.chain(preview.as_deref()).collect();
         let typeface = chosen(font, &letters)?;
-        let code = room
-            .code_side()
-            .and_then(|side| said.coded(preview.as_deref()).map(|modules| Code { modules, side }));
         let mut stamp =
             Self { width: room.width, height: 0.0, code, rows: Vec::new(), typeface, preview };
         let width = stamp.width - stamp.left() - PADDING;
@@ -253,18 +259,22 @@ impl Stamp {
         self.rows.iter().map(|row| row.size * LEADING).sum()
     }
 
-    /// Itself in a taller frame, its words in the middle.
+    /// Itself as narrow as its words leave it.
+    pub fn snug(self) -> Self {
+        let wide = |row: &Row| self.typeface.width(&row.text) * row.size;
+        let widest = self.rows.iter().map(wide).fold(0.0, f64::max);
+        let width = (self.left() + widest + PADDING).min(self.width);
+        Self { width, ..self }
+    }
+
+    /// Itself in a taller room, its words in the middle.
     pub fn grown(self, height: f64) -> Self {
         Self { height, ..self }
     }
 
     fn drawn(&self) -> Vec<u8> {
-        let (width, height) = (self.width as f32, self.height as f32);
         let mut content = Content::new();
         content.save_state();
-        content.set_stroke_gray(FRAME_SHADE).set_line_width(FRAME_WIDTH);
-        let inset = FRAME_WIDTH / 2.0;
-        content.rect(inset, inset, width - FRAME_WIDTH, height - FRAME_WIDTH).stroke();
         let left = self.left();
         if let Some(code) = &self.code {
             let foot = (self.height - code.side) / 2.0;
@@ -415,13 +425,47 @@ mod tests {
     fn a_code_too_small_to_be_read_leaves_its_room_to_the_words() {
         let words = stamp_words("en").unwrap();
         let coded = |room| Stamp::new(&said(&words, "Ana"), room, None, false).unwrap().code;
-        assert!(coded(wide(198.0)).is_some() && coded(wide(110.0)).is_none());
+        assert!(coded(wide(198.0)).is_some() && coded(wide(70.0)).is_none());
         assert!(coded(Room { height: Some(60.0), ..wide(198.0) }).is_some());
-        assert!(coded(Room { height: Some(40.0), ..wide(198.0) }).is_none());
+        assert!(coded(Room { height: Some(28.0), ..wide(198.0) }).is_none());
         let reason = "because ".repeat(200);
         let long = Said { reason: Some(&reason), ..said(&words, "Ana") };
-        let modules = long.coded(None).unwrap().count();
-        assert_eq!(modules, said(&words, "Ana").coded(None).unwrap().count());
+        let modules = |said: &Said| said.coded(None, |_| true).unwrap().count();
+        assert_eq!(modules(&long), modules(&said(&words, "Ana")));
+    }
+
+    #[test]
+    fn a_stamp_measures_the_same_in_its_preview_and_once_signed() {
+        for language in stamp_languages() {
+            let words = stamp_words(language).unwrap();
+            for letters in (1..70).step_by(11) {
+                let name = "N".repeat(letters);
+                for room in [wide(156.0), words_alone(156.0)] {
+                    let [shown, signed] = [true, false].map(|preview| {
+                        let stamp = Stamp::new(&said(&words, &name), room, None, preview);
+                        let stamp = stamp.unwrap().snug();
+                        let code = stamp.code.map(|code| (code.side, code.modules.count()));
+                        assert!(
+                            code.is_none_or(|(side, count)| side >= count as f64 * LEAST_MODULE)
+                        );
+                        (stamp.width, stamp.height, code.map(|(side, _)| side))
+                    });
+                    assert_eq!(shown, signed);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_instant_is_written_only_where_no_code_says_it() {
+        let words = stamp_words("en").unwrap();
+        let held = said(&words, "Ana");
+        for room in [wide(156.0), words_alone(156.0)] {
+            let stamp = Stamp::new(&held, room, None, false).unwrap().snug();
+            assert!(stamp.width < 156.0);
+            let written = stamp.rows.iter().any(|row| row.text == held.at);
+            assert_eq!(written, stamp.code.is_none());
+        }
     }
 
     #[test]

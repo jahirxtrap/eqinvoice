@@ -2,6 +2,7 @@ use jiff::Timestamp;
 use x509_parser::asn1_rs::{Any, Oid, ToDer};
 use x509_parser::prelude::{FromDer, X509Certificate, X509Name};
 
+use crate::codes::codes;
 #[cfg(feature = "schema")]
 use crate::shapes::Instant;
 
@@ -30,22 +31,77 @@ const GIVEN_NAME: &str = "2.5.4.42";
 const ORGANIZATION_IDENTIFIER: &str = "2.5.4.97";
 const TAXPAYER_PREFIX: &str = "TINEC-";
 const COMPANY_PREFIX: &str = "VATEC-";
+const ECUADOR: &str = "EC";
+const CEDULA_DIGITS: usize = 10;
 const RUC_DIGITS: usize = 13;
-const RUC_FIELDS: &[&str] = &[
-    "1.3.6.1.4.1.37746.3.11",
-    "1.3.6.1.4.1.37947.3.11",
-    "1.3.6.1.4.1.18332.3.11",
-    "1.3.6.1.4.1.37442.3.11",
-    "1.3.6.1.4.1.43745.1.3.11",
-    "1.3.6.1.4.1.55519.1.1.1.5.2.4",
-    "1.3.6.1.4.1.47286.102.3.11",
-    "1.3.6.1.4.1.52643.3.11",
-    "1.3.6.1.4.1.57153.102.3.11",
-    "1.3.6.1.4.1.59198.3.11",
-    "1.3.6.1.4.1.59382.3.11",
-    "1.3.6.1.4.1.34380.3.11",
-    "1.3.6.1.4.1.61305.3.11",
-    "1.3.6.1.4.1.56105.3.11",
+
+codes! {
+    /// What kind of document or number an identification is.
+    IdentificationKind {
+        Passport = "passport",
+        IdentityCard = "identity_card",
+        PersonalNumber = "personal_number",
+        TaxNumber = "tax_number",
+        ElectronicIdentity = "electronic_identity",
+        VatNumber = "vat_number",
+        TradeRegister = "trade_register",
+        PaymentProvider = "payment_provider",
+        LegalEntity = "legal_entity",
+        EconomicOperator = "economic_operator",
+        ExciseNumber = "excise_number",
+        LocalScheme = "local_scheme",
+    }
+}
+
+/// The kinds of ETSI EN 319 412-1, for persons and for companies.
+const STANDARD_KINDS: &[(&str, IdentificationKind)] = &[
+    ("PAS", IdentificationKind::Passport),
+    ("IDC", IdentificationKind::IdentityCard),
+    ("PNO", IdentificationKind::PersonalNumber),
+    ("TIN", IdentificationKind::TaxNumber),
+    ("TAX", IdentificationKind::TaxNumber),
+    ("EID", IdentificationKind::ElectronicIdentity),
+    ("VAT", IdentificationKind::VatNumber),
+    ("NTR", IdentificationKind::TradeRegister),
+    ("PSD", IdentificationKind::PaymentProvider),
+    ("LEI", IdentificationKind::LegalEntity),
+    ("EOR", IdentificationKind::EconomicOperator),
+    ("EXC", IdentificationKind::ExciseNumber),
+];
+
+type Reading = fn(&str) -> Option<Identification>;
+
+/// The extensions where authorities keep an identification, and how each one reads.
+const PRIVATE_FIELDS: &[(&str, Reading)] = &[
+    ("1.3.6.1.4.1.37746.3.1", cedula_or_passport),
+    ("1.3.6.1.4.1.37746.3.11", ruc),
+    ("1.3.6.1.4.1.37947.3.1", cedula_or_passport),
+    ("1.3.6.1.4.1.37947.3.11", ruc),
+    ("1.3.6.1.4.1.18332.3.1", cedula_or_passport),
+    ("1.3.6.1.4.1.18332.3.11", ruc),
+    ("1.3.6.1.4.1.37442.3.1", cedula_or_passport),
+    ("1.3.6.1.4.1.37442.3.11", ruc),
+    ("1.3.6.1.4.1.43745.1.3.1", cedula_or_passport),
+    ("1.3.6.1.4.1.43745.1.3.11", ruc),
+    ("1.3.6.1.4.1.55519.1.1.1.5.2.1", cedula_or_passport),
+    ("1.3.6.1.4.1.55519.1.1.1.5.2.2", cedula_or_passport),
+    ("1.3.6.1.4.1.55519.1.1.1.5.2.4", ruc),
+    ("1.3.6.1.4.1.47286.102.3.1", cedula_or_passport),
+    ("1.3.6.1.4.1.47286.102.3.11", ruc),
+    ("1.3.6.1.4.1.52643.3.1", cedula_or_passport),
+    ("1.3.6.1.4.1.52643.3.11", ruc),
+    ("1.3.6.1.4.1.57153.102.3.1", cedula_or_passport),
+    ("1.3.6.1.4.1.57153.102.3.11", ruc),
+    ("1.3.6.1.4.1.59198.3.1", cedula_or_passport),
+    ("1.3.6.1.4.1.59198.3.11", ruc),
+    ("1.3.6.1.4.1.59382.3.1", cedula_or_passport),
+    ("1.3.6.1.4.1.59382.3.11", ruc),
+    ("1.3.6.1.4.1.34380.3.1", cedula_or_passport),
+    ("1.3.6.1.4.1.34380.3.11", ruc),
+    ("1.3.6.1.4.1.61305.3.1", cedula_or_passport),
+    ("1.3.6.1.4.1.61305.3.11", ruc),
+    ("1.3.6.1.4.1.56105.3.1", cedula_or_passport),
+    ("1.3.6.1.4.1.56105.3.11", ruc),
 ];
 
 /// A signature's certificate as a person reads it.
@@ -59,12 +115,27 @@ pub struct SignatureDetails {
     pub rucs: Vec<String>,
 }
 
+/// A document or number a certificate identifies its signer by, or the company they sign for.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct Identification {
+    pub kind: IdentificationKind,
+    /// The ISO 3166-1 code of the country it is of, if the certificate says it.
+    pub country: Option<String>,
+    /// As the document has it; a local scheme's goes after its two letters and a colon.
+    pub number: String,
+}
+
 /// Whose a certificate is, from any authority of any country.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Signer {
     pub name: String,
-    pub identification: Option<String>,
+    /// What to compare with their documents; empty if the certificate says none it can tell.
+    pub identifications: Vec<Identification>,
+    /// A number their authority wrote beside the name, which may be no document of theirs.
+    pub subject_serial: Option<String>,
+    /// Their organization, left out when it is the one that issued the certificate.
     pub organization: Option<String>,
     pub issuer: String,
     pub serial: String,
@@ -84,10 +155,17 @@ impl Signer {
         };
         let organization = first(ORGANIZATION);
         let name = first(COMMON_NAME).or_else(person).or_else(|| organization.clone());
+        let identifications = identifications(&certificate);
+        let known = |number: &str| identifications.iter().any(|held| held.number == number);
+        let subject_serial = texts(certificate.subject(), SERIAL_NUMBER)
+            .into_iter()
+            .map(|held| held.trim().to_owned())
+            .find(|held| !held.is_empty() && standard(held).is_none() && !known(held));
         Some(Self {
             name: name.unwrap_or_else(|| rfc2253(certificate.subject())),
-            identification: first(SERIAL_NUMBER),
-            organization,
+            subject_serial,
+            identifications,
+            organization: organization.filter(|held| !only_issues(held, &certificate)),
             issuer: shown(certificate.issuer()),
             serial: certificate.tbs_certificate.serial.to_string(),
             valid_from: instant(certificate.validity().not_before.timestamp()),
@@ -202,6 +280,92 @@ fn shown(name: &X509Name) -> String {
     texts(name, COMMON_NAME).into_iter().next().unwrap_or_else(|| rfc2253(name))
 }
 
+/// A name as two of them compare: whatever its case and its spaces.
+fn folded(name: &str) -> String {
+    name.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+}
+
+/// Whether an organization is there for issuing the certificate; one that gives the time is not.
+fn only_issues(organization: &str, certificate: &X509Certificate) -> bool {
+    let issuers = texts(certificate.issuer(), ORGANIZATION);
+    let usage = certificate.extended_key_usage().ok().flatten();
+    certificate.subject() != certificate.issuer()
+        && !usage.is_some_and(|usage| usage.value.time_stamping)
+        && issuers.iter().any(|issuer| folded(issuer) == folded(organization))
+}
+
+/// An identification as ETSI EN 319 412-1 writes it, or with the space some put for its hyphen.
+fn standard(held: &str) -> Option<Identification> {
+    let (code, rest) = held.split_at_checked(3)?;
+    let (country, number) = rest.split_once(['-', ' '])?;
+    let number = number.trim();
+    let named = country.len() == 2 && country.bytes().all(|letter| letter.is_ascii_uppercase());
+    if !named || number.is_empty() {
+        return None;
+    }
+    let country = Some(country.to_owned());
+    if let Some((_, kind)) = STANDARD_KINDS.iter().find(|(known, _)| *known == code) {
+        return Some(Identification { kind: *kind, country, number: number.to_owned() });
+    }
+    let scheme = code.strip_suffix(':')?;
+    let local = scheme.bytes().all(|letter| letter.is_ascii_alphanumeric());
+    let kind = IdentificationKind::LocalScheme;
+    local.then(|| Identification { kind, country, number: format!("{code}{number}") })
+}
+
+fn numbered(held: &str, digits: usize) -> bool {
+    held.len() == digits && held.bytes().all(|digit| digit.is_ascii_digit())
+}
+
+fn ruc(held: &str) -> Option<Identification> {
+    let kind = IdentificationKind::TaxNumber;
+    let number = held.to_owned();
+    numbered(held, RUC_DIGITS).then(|| Identification {
+        kind,
+        country: Some(ECUADOR.into()),
+        number,
+    })
+}
+
+fn cedula_or_passport(held: &str) -> Option<Identification> {
+    let number = held.to_owned();
+    if numbered(held, CEDULA_DIGITS) {
+        let kind = IdentificationKind::IdentityCard;
+        return Some(Identification { kind, country: Some(ECUADOR.into()), number });
+    }
+    let kind = IdentificationKind::Passport;
+    let written = held.contains(|letter: char| letter.is_ascii_digit());
+    ruc(held).or_else(|| written.then_some(Identification { kind, country: None, number }))
+}
+
+/// What a certificate identifies by in the extensions of its own authority.
+fn private(certificate: &X509Certificate) -> Vec<Identification> {
+    let mut found = Vec::new();
+    for (oid, read) in PRIVATE_FIELDS {
+        let fields = certificate.extensions().iter().filter(|held| held.oid.to_id_string() == *oid);
+        found.extend(fields.filter_map(|field| {
+            let (_, value) = Any::from_der(field.value).ok()?;
+            read(text(*field.value.first()?, value.data)?.trim())
+        }));
+    }
+    found
+}
+
+/// Every identification a certificate says, each number once.
+fn identifications(certificate: &X509Certificate) -> Vec<Identification> {
+    let written = [SERIAL_NUMBER, ORGANIZATION_IDENTIFIER]
+        .into_iter()
+        .flat_map(|oid| texts(certificate.subject(), oid))
+        .filter_map(|held| standard(held.trim()));
+    let mut found: Vec<Identification> = Vec::new();
+    for held in written.chain(private(certificate)) {
+        if !found.iter().any(|known| known.number == held.number) {
+            found.push(held);
+        }
+    }
+    found
+}
+
 /// The RUCs a certificate names: in its organizationIdentifier or its entity's own field.
 fn rucs(certificate: &X509Certificate) -> Vec<String> {
     let identifiers = texts(certificate.subject(), ORGANIZATION_IDENTIFIER);
@@ -209,19 +373,14 @@ fn rucs(certificate: &X509Certificate) -> Vec<String> {
         let held = held.strip_prefix(TAXPAYER_PREFIX).unwrap_or(held);
         held.strip_prefix(COMPANY_PREFIX).unwrap_or(held).to_owned()
     });
-    let fields = certificate
-        .extensions()
-        .iter()
-        .filter(|extension| RUC_FIELDS.contains(&extension.oid.to_id_string().as_str()))
-        .filter_map(|extension| {
-            let (_, value) = Any::from_der(extension.value).ok()?;
-            text(*extension.value.first()?, value.data)
-        });
+    let fields = private(certificate)
+        .into_iter()
+        .filter(|held| ruc(&held.number).as_ref() == Some(held))
+        .map(|held| held.number);
     let mut found: Vec<String> = Vec::new();
-    for ruc in unprefixed.chain(fields) {
-        let ruc_like = ruc.len() == RUC_DIGITS && ruc.bytes().all(|digit| digit.is_ascii_digit());
-        if ruc_like && !found.contains(&ruc) {
-            found.push(ruc);
+    for held in unprefixed.chain(fields).filter_map(|held| ruc(&held)) {
+        if !found.contains(&held.number) {
+            found.push(held.number);
         }
     }
     found
@@ -324,6 +483,53 @@ mod tests {
                 "C=EC,CN=b+OU=a",
             ),
         ]
+    }
+
+    #[test]
+    fn an_identification_reads_only_in_the_standards_form() {
+        use IdentificationKind::*;
+        let told =
+            |held| standard(held).map(|held| (held.kind, held.country.unwrap(), held.number));
+        for (held, kind, country, number) in [
+            ("PASSK-P3000180", Passport, "SK", "P3000180"),
+            ("IDCBE-590082394654", IdentityCard, "BE", "590082394654"),
+            ("TINEL-123456789", TaxNumber, "EL", "123456789"),
+            ("EI:SE-200007292386", LocalScheme, "SE", "EI:200007292386"),
+            ("VATBE-0876866142", VatNumber, "BE", "0876866142"),
+            ("PSDES-BDE-3DFD21", PaymentProvider, "ES", "BDE-3DFD21"),
+            ("PNOSK 0000000000", PersonalNumber, "SK", "0000000000"),
+        ] {
+            assert_eq!(told(held), Some((kind, country.into(), number.into())), "{held}");
+        }
+        for held in [
+            "1000000001",
+            "12345678Z",
+            "CUIL 20123456789",
+            "0000000001-000001",
+            "IDCEC",
+            "IDCEC-",
+            "IDCec-1",
+            "XYZEC-1",
+            "ID:12-345",
+            "ÑÑÑEC-1",
+            "",
+        ] {
+            assert_eq!(told(held), None, "{held}");
+        }
+    }
+
+    #[test]
+    fn every_authoritys_field_is_one_and_its_document_is_what_it_reads_as() {
+        let oids: std::collections::BTreeSet<_> =
+            PRIVATE_FIELDS.iter().map(|held| held.0).collect();
+        assert_eq!(oids.len(), PRIVATE_FIELDS.len());
+        let read = |held| cedula_or_passport(held).map(|held| (held.kind, held.country));
+        let ecuador = Some(ECUADOR.to_owned());
+        let card = IdentificationKind::IdentityCard;
+        assert_eq!(read("0000000001"), Some((card, ecuador.clone())));
+        assert_eq!(read("AB123456"), Some((IdentificationKind::Passport, None)));
+        assert_eq!(read("0000000001001"), Some((IdentificationKind::TaxNumber, ecuador)));
+        assert_eq!((read(""), read("N/A")), (None, None));
     }
 
     #[test]

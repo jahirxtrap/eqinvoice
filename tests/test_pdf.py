@@ -17,6 +17,8 @@ from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 from eqinvoice import PdfRefused, TimestampUnavailable, read_credential, simulated_credential
 from eqinvoice.pdf import (
     Authority,
+    Identification,
+    IdentificationKind,
     Integrity,
     LaterChange,
     SignatureRequest,
@@ -91,6 +93,8 @@ def test_a_preview_carries_what_to_show_and_signs_as_it_is():
     [own] = verify(signed, trusted=[ROOT.read_bytes()])
     assert own.integrity is Integrity.INTACT and own.authority is Authority.TRUSTED
     assert own.signer == shown.signer and own.signed_at == NOW.replace(microsecond=0)
+    passport = Identification(IdentificationKind.PASSPORT, "ZZ", "00000001")
+    assert (own.signer.identifications, own.signer.subject_serial) == ((passport,), None)
     assert (own.reason, own.location, own.later_changes) == ("Conforme", "Quito", ())
     [first, _] = verify(sign(signed, ASKED, PERSON, NOW))
     assert first.later_changes == (LaterChange.SIGNATURES,)
@@ -99,7 +103,8 @@ def test_a_preview_carries_what_to_show_and_signs_as_it_is():
 def test_a_stamp_speaks_the_language_or_the_words_it_is_given():
     assert "es" in stamp_languages() and stamp_words("es-EC").reason == "Motivo:"
     own = replace(stamp_words("en"), signed_by="Signed on behalf of ACME by")
-    shown = preview(AGREEMENT, SignatureRequest(words=own, page=1, x_mm=20, y_mm=30), PERSON, NOW)
+    request = SignatureRequest(words=own, page=1, x_mm=20, y_mm=30, width_mm=70)
+    shown = preview(AGREEMENT, request, PERSON, NOW)
     assert shown.placement is not None
     assert asdict(shown.placement) | {"height_mm": 0} == {
         "page": 1,

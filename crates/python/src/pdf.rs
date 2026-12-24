@@ -3,8 +3,8 @@ use std::time::Duration;
 
 use eqinvoice::TIMEOUT;
 use eqinvoice::pdf::{
-    self, Authority, Integrity, LaterChange, PdfPreview, PdfSignature, Placement, SignatureRequest,
-    Signer, StampWords, Timestamped,
+    self, Authority, Identification, IdentificationKind, Integrity, LaterChange, PdfPreview,
+    PdfSignature, Placement, SignatureRequest, Signer, StampWords, Timestamped,
 };
 use jiff::{Timestamp, ZonedDateTime};
 use pyo3::prelude::*;
@@ -19,15 +19,26 @@ type Text = String;
 
 bridge_codes! {
     Authority as "Authority",
+    IdentificationKind as "IdentificationKind",
     Integrity as "Integrity",
     LaterChange as "LaterChange",
+}
+
+record! {
+    #[doc = "A document or number a certificate identifies its signer by, or their company."]
+    Identification as "Identification" {
+        kind: IdentificationKind,
+        country: Option<Text>,
+        number: Text,
+    }
 }
 
 record! {
     #[doc = "Whose a certificate is, from any authority of any country."]
     Signer as "Signer" {
         name: Text,
-        identification: Option<Text>,
+        identifications: Vec<Identification>,
+        subject_serial: Option<Text>,
         organization: Option<Text>,
         issuer: Text,
         serial: Text,
@@ -209,8 +220,9 @@ pub fn stamp_words(py: Python<'_>, language: &str) -> PyResult<Held<StampWords>>
 }
 
 pub fn define_pdf(module: &Bound<'_, PyModule>) -> PyResult<()> {
-    enumerations!(module, Authority, Integrity, LaterChange);
+    enumerations!(module, Authority, IdentificationKind, Integrity, LaterChange);
     let plain = || Definition::new(module);
+    plain().record::<Identification>()?;
     plain().record::<Signer>()?;
     plain().record::<StampWords>()?;
     plain().record::<SignatureRequest>()?;

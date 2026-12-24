@@ -507,7 +507,8 @@ mod tests {
         let at = |text: &str| text.parse::<Timestamp>().unwrap();
         let signer = Signer {
             name: "Ana".into(),
-            identification: None,
+            identifications: Vec::new(),
+            subject_serial: None,
             organization: None,
             issuer: "Example CA".into(),
             serial: "1".into(),

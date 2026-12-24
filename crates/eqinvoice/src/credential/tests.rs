@@ -6,6 +6,7 @@ use x509_cert::der::asn1::{OctetString, PrintableStringRef};
 use x509_cert::der::{Decode, EncodePem, pem::LineEnding};
 
 use super::*;
+use crate::certificate::{IdentificationKind, Signer};
 use crate::model::Issuer;
 use crate::record::read;
 use crate::signature::sign_voucher;
@@ -15,6 +16,7 @@ const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
 const PASSWORD: &str = "fixture-password";
 const OTHER_RUC: &str = "1790099887001";
 const RUC_FIELD: &str = "1.3.6.1.4.1.37947.3.11";
+const CEDULA_FIELD: &str = "1.3.6.1.4.1.37947.3.1";
 
 fn fixture(name: &str) -> PathBuf {
     Path::new(FIXTURES).join(name)
@@ -32,21 +34,31 @@ fn an_issuer() -> Issuer {
     read(INVOICE).unwrap().issuer
 }
 
-/// A signature whose certificate names a RUC in its subject, in its entity's field or not.
-fn naming(subject: &str, field: Option<&str>) -> Credential {
-    let extensions = field
-        .map(|ruc| Extension {
-            extn_id: RUC_FIELD.parse().unwrap(),
+/// A signature whose certificate says that issuer, that subject and those fields of its entity.
+fn certified(issuer: &str, subject: &str, fields: &[(&str, &str)]) -> Credential {
+    let extensions = fields
+        .iter()
+        .map(|(oid, held)| Extension {
+            extn_id: oid.parse().unwrap(),
             critical: false,
-            extn_value: OctetString::new(PrintableStringRef::new(ruc).unwrap().to_der().unwrap())
+            extn_value: OctetString::new(PrintableStringRef::new(held).unwrap().to_der().unwrap())
                 .unwrap(),
         })
-        .into_iter()
         .collect();
-    let name = Name::from_str(subject).unwrap();
-    let profile = SelfSigned { issuer: name.clone(), subject: name, extensions };
+    let [issuer, subject] = [issuer, subject].map(|name| Name::from_str(name).unwrap());
     let key = simulated().for_vouchers().unwrap().1.clone();
-    self_signed(key, profile, SIMULATED_DAYS).unwrap()
+    self_signed(key, SelfSigned { issuer, subject, extensions }, SIMULATED_DAYS).unwrap()
+}
+
+/// A signature whose certificate names a RUC in its subject, in its entity's field or not.
+fn naming(subject: &str, field: Option<&str>) -> Credential {
+    let fields: Vec<_> = field.map(|ruc| (RUC_FIELD, ruc)).into_iter().collect();
+    certified(subject, subject, &fields)
+}
+
+fn signer(credential: &Credential) -> Signer {
+    let now = Timestamp::now();
+    Signer::read(&credential.for_documents(now).unwrap().certificate).unwrap()
 }
 
 /// One .p12 with every key of others, as a card that authenticates and signs is backed up.
@@ -158,6 +170,37 @@ fn the_signature_names_its_rucs_by_organization_identifier_or_its_entitys_field(
     assert_eq!(by_identifier.details().rucs, ["1790011223001"]);
     let by_field = naming("CN=Otra", Some(OTHER_RUC));
     assert_eq!(by_field.details().rucs, [OTHER_RUC]);
+}
+
+#[test]
+fn a_number_of_the_authoritys_own_is_never_an_identification() {
+    let entity = "CN=Entity,O=Certification  Entity,C=EC";
+    let person = "CN=ANA PEREZ,2.5.4.5=1000000001,O=CERTIFICATION ENTITY,C=EC";
+    let told = |held: &Signer| -> Vec<(IdentificationKind, String)> {
+        held.identifications.iter().map(|held| (held.kind, held.number.clone())).collect()
+    };
+    let bare = signer(&certified(entity, person, &[]));
+    assert_eq!((told(&bare), bare.organization), (vec![], None));
+    assert_eq!(bare.subject_serial.as_deref(), Some("1000000001"));
+
+    let fields = [(RUC_FIELD, OTHER_RUC), (CEDULA_FIELD, " 0000000001")];
+    let held = signer(&certified(entity, person, &fields));
+    let card = (IdentificationKind::IdentityCard, "0000000001".to_owned());
+    let tax = (IdentificationKind::TaxNumber, OTHER_RUC.to_owned());
+    assert_eq!((told(&held), held.name.as_str()), (vec![card.clone(), tax], "ANA PEREZ"));
+    assert_eq!(held.subject_serial.as_deref(), Some("1000000001"));
+
+    let standard = "CN=ANA,2.5.4.5=IDCEC-0000000001,2.5.4.97=VATES-B12345678,O=ACME,C=EC";
+    let held = signer(&certified(entity, standard, &[(CEDULA_FIELD, "0000000001")]));
+    let company = (IdentificationKind::VatNumber, "B12345678".to_owned());
+    assert_eq!((told(&held), held.subject_serial), (vec![card.clone(), company], None));
+    assert_eq!(held.organization.as_deref(), Some("ACME"));
+
+    let repeated = "CN=ANA,2.5.4.5=0000000001";
+    let held = signer(&certified(entity, repeated, &[(CEDULA_FIELD, "0000000001")]));
+    assert_eq!((told(&held), held.subject_serial), (vec![card], None));
+    let own = signer(&certified("CN=ANA,O=ACME", "CN=ANA,O=ACME", &[]));
+    assert_eq!(own.organization.as_deref(), Some("ACME"));
 }
 
 #[test]

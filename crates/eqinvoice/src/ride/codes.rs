@@ -109,7 +109,7 @@ impl Qr {
 mod tests {
     use super::*;
 
-    const KEY: &str = "2110201601110540308100110010010000000071234567815";
+    const KEY: &str = "2110201601179001122300110010010000000071234567815";
 
     #[test]
     fn an_access_key_takes_the_bars_the_sri_prints() {
