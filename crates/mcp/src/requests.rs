@@ -1,6 +1,8 @@
+use std::path::PathBuf;
 use std::str::FromStr;
 use std::sync::LazyLock;
 
+use eqinvoice::pdf::{SignatureRequest, StampWords, stamp_languages};
 use eqinvoice::ride::default_labels;
 use eqinvoice::shapes::Day;
 use eqinvoice::{
@@ -49,6 +51,13 @@ static EXTRA: LazyLock<String> = LazyLock::new(|| {
     )
 });
 
+static LANGUAGE: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        "The language of the stamp's words, best the document's own: {}",
+        stamp_languages().join(", ")
+    )
+});
+
 /// An amount given as a JSON number or as text, kept as it was written.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
 pub struct Amount(pub Decimal);
@@ -80,6 +89,10 @@ impl JsonSchema for Amount {
     fn json_schema(_: &mut SchemaGenerator) -> Schema {
         json_schema!({ "anyOf": [{ "type": "number" }, { "type": "string" }] })
     }
+}
+
+fn yes() -> bool {
+    true
 }
 
 fn first_point() -> String {
@@ -447,6 +460,103 @@ pub struct Period {
     pub since: Date,
     #[schemars(with = "Day", description = "The period's last day, such as 2026-11-30")]
     pub until: Date,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct PreviewPdf {
+    #[schemars(description = "The path of the PDF to sign, which is never changed")]
+    pub document: PathBuf,
+    #[schemars(description = LANGUAGE.as_str())]
+    pub language: String,
+    #[serde(default)]
+    #[schemars(description = "The stamp's page, the first being 1; the last one if absent")]
+    pub page: Option<u64>,
+    #[serde(default)]
+    #[schemars(
+        description = "Millimetres from the page's left edge to the stamp, with y_mm; both absent \
+                       take the first free place from the lower right corner"
+    )]
+    pub x_mm: Option<f64>,
+    #[serde(default)]
+    #[schemars(description = "Millimetres from the page's top edge to the stamp, with x_mm")]
+    pub y_mm: Option<f64>,
+    #[serde(default)]
+    #[schemars(description = "The stamp's width in millimetres; 70 if absent")]
+    pub width_mm: Option<f64>,
+    #[serde(default = "yes")]
+    #[schemars(description = "False leaves the QR code out, for a stamp of words alone")]
+    pub qr: bool,
+    #[serde(default)]
+    #[schemars(description = "Why it is signed, only if the user says so; printed on the stamp")]
+    pub reason: Option<String>,
+    #[serde(default)]
+    #[schemars(description = "Where it is signed, only if the user says so; printed on the stamp")]
+    pub location: Option<String>,
+    #[serde(default)]
+    #[schemars(
+        description = "The name of a signature field the PDF came with, one of its open_fields; it \
+                       has its own page and place"
+    )]
+    pub field: Option<String>,
+    #[serde(default = "yes")]
+    #[schemars(description = "False signs with no stamp on the page")]
+    pub visible: bool,
+    #[serde(default)]
+    #[schemars(description = "The stamp's own words, for a language it does not come in")]
+    pub words: Option<StampWords>,
+    #[serde(default)]
+    #[schemars(
+        description = "The path of a font file (.ttf or .otf), for a name in a script the stamp's \
+                       own font lacks, such as Chinese"
+    )]
+    pub font: Option<PathBuf>,
+    #[serde(default)]
+    #[schemars(description = "The password the PDF opens with, if it has one")]
+    pub password: Option<String>,
+}
+
+impl PreviewPdf {
+    pub fn request(self) -> (PathBuf, SignatureRequest, Option<String>) {
+        let request = SignatureRequest {
+            visible: self.visible,
+            page: self.page,
+            x_mm: self.x_mm,
+            y_mm: self.y_mm,
+            width_mm: self.width_mm,
+            qr: self.qr,
+            language: self.language,
+            words: self.words,
+            reason: self.reason,
+            location: self.location,
+            field: self.field,
+            font: self.font,
+        };
+        (self.document, request, self.password)
+    }
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SignPdf {
+    #[schemars(description = "The path of the preview the user approved")]
+    pub preview: PathBuf,
+    #[serde(default)]
+    #[schemars(description = "The password the PDF opens with, if it has one")]
+    pub password: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct VerifyPdf {
+    #[schemars(description = "The path of the PDF")]
+    pub document: PathBuf,
+    #[serde(default)]
+    #[schemars(description = "The password the PDF opens with, if it has one")]
+    pub password: Option<String>,
+    #[serde(default)]
+    #[schemars(
+        description = "The paths of the certificates (PEM or DER) of the authorities the user \
+                       trusts, from any country; with none, no authority is trusted"
+    )]
+    pub authorities: Vec<PathBuf>,
 }
 
 #[cfg(test)]

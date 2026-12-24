@@ -171,6 +171,9 @@ class PaymentForm(StrEnum):
     WITH_FINANCIAL_SYSTEM = "20"
     ENDORSED_SECURITIES = "21"
 
+class PdfRefused(ValueError):
+    """The PDF cannot be read, or cannot be signed as asked."""
+
 @dataclass(frozen=True)
 class PeriodSales:
     since: date
@@ -358,6 +361,9 @@ class Taxpayer:
         system_provider_ruc: str | None = ...,
     ) -> Issuer: ...
 
+class TimestampUnavailable(RuntimeError):
+    """The timestamping authority gave no timestamp; it can be asked again."""
+
 @dataclass(frozen=True)
 class Voucher(Numbered):
     """The priced kinds; a debit note's lines are its charges."""
@@ -441,13 +447,13 @@ def issued_between(vouchers: Iterable[_Dated], since: date, until: date) -> tupl
     """The vouchers issued from one day to the other, both included."""
 
 def issued_to(credential: Credential, ruc: str) -> Credential:
-    """Refused if it names RUCs and not the issuer's; naming none, the SRI judges it."""
+    """Refused if it signs no vouchers or names other RUCs; naming none, the SRI judges it."""
 
 def issuer_legend(issuer: Issuer) -> str | None:
     """The regime's legend an issuer carries, if any."""
 
 def load_credential(data: bytes, password: str) -> Credential:
-    """The .p12's key whose certificate signs, past any key that only enciphers."""
+    """The .p12's keys whose certificates sign, past any key that only enciphers."""
 
 def period_sales(vouchers: Iterable[Numbered], since: date, until: date) -> PeriodSales:
     """Invoices and debit notes add up, credit notes offset them; other kinds are no sales."""

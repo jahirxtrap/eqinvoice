@@ -2,10 +2,13 @@ mod access_key;
 mod amount;
 mod certificate;
 mod codes;
+mod credential;
 mod document;
+mod drawing;
 mod errors;
 mod http;
 mod model;
+pub mod pdf;
 mod pricing;
 mod protocol;
 mod record;
@@ -24,6 +27,10 @@ pub use rust_decimal::Decimal;
 pub use access_key::{access_key, check_digit, issue_date};
 pub use amount::{admitted, cents};
 pub use certificate::SignatureDetails;
+pub use credential::{
+    Credential, SIMULATED_SUBJECT, issued_to, load_credential, read_credential,
+    simulated_credential, usable,
+};
 pub use document::{build, check_extra_field, issuer_legend, rimpe_legend};
 pub use errors::{CredentialProblem, Error, Result};
 pub use http::TIMEOUT;
@@ -44,7 +51,4 @@ pub use registry::{
 pub use sales::{PeriodSales, RateSales, issued_between, period_sales};
 pub use schema::validate;
 pub use service::{Authorization, Message, Reception, SimulatedSri, Sri, SriWebServices, batch};
-pub use signature::{
-    Credential, SIMULATED_SUBJECT, issued_to, load_credential, read_credential, sign, sign_voucher,
-    simulated_credential, usable,
-};
+pub use signature::{sign, sign_voucher};

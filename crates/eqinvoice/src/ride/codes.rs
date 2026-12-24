@@ -1,6 +1,5 @@
-use qrcode::{Color, EcLevel, QrCode};
-
 use super::canvas::Canvas;
+use crate::drawing::QrModules;
 use crate::errors::{Result, invalid};
 
 const BAR: f64 = 0.62;
@@ -82,16 +81,15 @@ impl Bars {
 
 #[derive(Clone, Debug)]
 pub(super) struct Qr {
-    modules: Vec<Vec<bool>>,
+    modules: QrModules,
     side: f64,
 }
 
 impl Qr {
     pub fn new(value: &str, side: f64) -> Result<Self> {
-        let code = QrCode::with_error_correction_level(value, EcLevel::L)
+        let modules = QrModules::new(value)
             .map_err(|broken| invalid(format!("'{value}' does not fit a QR code: {broken}")))?;
-        let dark: Vec<_> = code.to_colors().into_iter().map(|held| held == Color::Dark).collect();
-        Ok(Self { modules: dark.chunks(code.width()).map(<[bool]>::to_vec).collect(), side })
+        Ok(Self { modules, side })
     }
 
     pub fn side(&self) -> f64 {
@@ -99,18 +97,9 @@ impl Qr {
     }
 
     pub fn draw(&self, canvas: &mut Canvas, x: f64, y: f64) {
-        let module = self.side / (self.modules.len() + 2 * QR_BORDER) as f64;
         canvas.set_bar_ink();
-        for (row, held) in self.modules.iter().enumerate() {
-            let bottom = y + self.side - (row + QR_BORDER + 1) as f64 * module;
-            let mut column = 0;
-            for run in held.chunk_by(|a, b| a == b) {
-                if run[0] {
-                    let left = x + (column + QR_BORDER) as f64 * module;
-                    canvas.bar(left, bottom, run.len() as f64 * module, module);
-                }
-                column += run.len();
-            }
+        for [left, bottom, width, height] in self.modules.runs(self.side, QR_BORDER) {
+            canvas.bar(x + left, y + bottom, width, height);
         }
         canvas.fill_bars();
     }
@@ -132,6 +121,6 @@ mod tests {
 
     #[test]
     fn a_qr_code_holds_an_access_key_in_its_second_version() {
-        assert_eq!(Qr::new(KEY, 80.0).unwrap().modules.len(), 25);
+        assert_eq!(Qr::new(KEY, 80.0).unwrap().modules.count(), 25);
     }
 }

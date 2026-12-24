@@ -2,6 +2,7 @@ mod bridge;
 mod classes;
 mod errors;
 mod functions;
+mod pdf;
 mod records;
 mod ride;
 mod services;
@@ -12,6 +13,7 @@ use pyo3::types::PyList;
 
 use classes::{PACKAGE, protocol};
 
+const PDF: &str = "eqinvoice.pdf";
 const RIDE: &str = "eqinvoice.ride";
 
 /// The public names of a module, in order.
@@ -28,6 +30,13 @@ fn ride_module(py: Python<'_>) -> PyResult<Bound<'_, PyModule>> {
     module.add_function(wrap_pyfunction!(ride::default_labels, &module)?)?;
     module.add_function(wrap_pyfunction!(ride::read_labels, &module)?)?;
     module.add_function(wrap_pyfunction!(ride::render, &module)?)?;
+    publish(&module)?;
+    Ok(module)
+}
+
+fn pdf_module(py: Python<'_>) -> PyResult<Bound<'_, PyModule>> {
+    let module = PyModule::new(py, PDF)?;
+    pdf::define_pdf(&module)?;
     publish(&module)?;
     Ok(module)
 }
@@ -92,5 +101,7 @@ fn library(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<services::SriRegistry>()?;
     module.add_class::<services::SriWebServices>()?;
     publish(module)?;
-    py.import("sys")?.getattr("modules")?.set_item(RIDE, ride_module(py)?)
+    let modules = py.import("sys")?.getattr("modules")?;
+    modules.set_item(PDF, pdf_module(py)?)?;
+    modules.set_item(RIDE, ride_module(py)?)
 }

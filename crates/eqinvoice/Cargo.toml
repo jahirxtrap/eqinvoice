@@ -11,13 +11,16 @@ repository.workspace = true
 schema = ["dep:schemars"]
 
 [dependencies]
+aws-lc-rs = { version = "1.20", default-features = false, features = ["aws-lc-sys"] }
 base64 = "0.23"
 flate2 = "1.1"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 indexmap = { version = "2.15", features = ["serde"] }
 jiff.workspace = true
+lopdf = { version = "0.48", default-features = false }
 p12-keystore = "0.4"
 pdf-writer = "0.16"
+percent-encoding = "2.3"
 qrcode = { version = "0.15", default-features = false }
 rand = "0.10"
 roxmltree = "0.21"

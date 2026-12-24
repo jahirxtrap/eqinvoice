@@ -25,6 +25,12 @@ pub enum Error {
     /// A logo, its typeface or a labels file does not read or cannot be drawn.
     #[error("{0}")]
     AssetInvalid(String),
+    /// The PDF cannot be read, or cannot be signed as asked.
+    #[error("{0}")]
+    PdfRefused(String),
+    /// The timestamping authority could not be reached or gave no timestamp; it can be asked again.
+    #[error("{0}")]
+    TimestampUnavailable(String),
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -39,6 +45,14 @@ pub(crate) fn unusable(reason: impl Into<String>) -> Error {
 
 pub(crate) fn unavailable(reason: impl Into<String>) -> Error {
     Error::SriUnavailable(reason.into())
+}
+
+pub(crate) fn unsignable(reason: impl Into<String>) -> Error {
+    Error::PdfRefused(reason.into())
+}
+
+pub(crate) fn unstamped(reason: impl Into<String>) -> Error {
+    Error::TimestampUnavailable(reason.into())
 }
 
 pub(crate) fn refused(problem: CredentialProblem, reason: impl Into<String>) -> Error {

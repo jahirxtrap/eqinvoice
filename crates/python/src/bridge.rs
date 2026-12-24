@@ -9,7 +9,7 @@ use pyo3::IntoPyObjectExt;
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::intern;
 use pyo3::prelude::*;
-use pyo3::types::{PyInt, PyString, PyTuple};
+use pyo3::types::{PyBytes, PyInt, PyString, PyTuple};
 
 const INSTANT: &str = "%Y-%m-%dT%H:%M:%S%.f%:z";
 const UTC_INSTANT: &str = "%Y-%m-%dT%H:%M:%S%.f+00:00";
@@ -241,6 +241,20 @@ impl<T: Bridge> Bridge for Vec<T> {
             .map_err(|_| unexpected(held, &Self::annotation()))?
             .map(|item| T::from_python(&item?))
             .collect()
+    }
+}
+
+impl Bridge for Vec<u8> {
+    fn annotation() -> String {
+        "bytes".to_owned()
+    }
+
+    fn to_python<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        Ok(PyBytes::new(py, self).into_any())
+    }
+
+    fn from_python(held: &Bound<'_, PyAny>) -> PyResult<Self> {
+        held.extract().map_err(|_| unexpected(held, "bytes"))
     }
 }
 

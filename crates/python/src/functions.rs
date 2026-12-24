@@ -15,7 +15,7 @@ use crate::errors::Raise;
 /// A signature that can sign: its key and the certificate that says whose it is.
 #[pyclass(frozen, eq, module = "eqinvoice")]
 #[derive(PartialEq)]
-pub struct Credential(eqinvoice::Credential);
+pub struct Credential(pub eqinvoice::Credential);
 
 #[pymethods]
 impl Credential {
@@ -198,7 +198,7 @@ pub fn batch<'py>(
     Ok(PyBytes::new(py, &lote))
 }
 
-/// The .p12's key whose certificate signs, past any key that only enciphers.
+/// The .p12's keys whose certificates sign, past any key that only enciphers.
 #[pyfunction]
 pub fn load_credential(py: Python<'_>, data: Vec<u8>, password: &str) -> PyResult<Credential> {
     py.detach(|| eqinvoice::load_credential(&data, password)).raise(py).map(Credential)
@@ -233,7 +233,7 @@ pub fn usable<'py>(
     Ok(credential)
 }
 
-/// Refused if it names RUCs and not the issuer's; naming none, the SRI judges it.
+/// Refused if it signs no vouchers or names other RUCs; naming none, the SRI judges it.
 #[pyfunction]
 pub fn issued_to<'py>(
     credential: Bound<'py, Credential>,

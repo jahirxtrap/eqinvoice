@@ -6,7 +6,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use eqinvoice::{SriRegistry, SriWebServices, TIMEOUT, read_credential};
 use futures::FutureExt;
-use jiff::Timestamp;
+use jiff::{Timestamp, ZonedDateTime};
 use rmcp::handler::server::common::{schema_for_input, schema_for_output};
 use rmcp::handler::server::router::tool::{ToolRoute, ToolRouter};
 use rmcp::handler::server::tool::ToolCallContext;
@@ -23,29 +23,44 @@ use serde_json::{Map, Value};
 
 use crate::book::Book;
 use crate::desk::{Desk, IssuerOptions, Journey, Party};
+use crate::documents::Documents;
 use crate::errors::{Broken, refused};
 use crate::model::StandingField;
 use crate::requests::{
     ByDraft, Check, Configure, DraftCreditNote, DraftDebitNote, DraftInvoice,
     DraftPurchaseSettlement, DraftRemissionGuide, DraftWithholding, Forget, ForgetExtraField,
-    KeepExtraField, LookUp, Nothing, Period, Register, named, priced, recipients, supports,
+    KeepExtraField, LookUp, Nothing, Period, PreviewPdf, Register, SignPdf, VerifyPdf, named,
+    priced, recipients, supports,
 };
-use crate::settings::read_settings;
+use crate::settings::{Settings, read_settings};
 
 const NAME: &str = "eqinvoice";
 const TITLE: &str = "EQinvoice";
 const ICON: &[u8] = include_bytes!("../icon.svg");
 const ICON_TYPE: &str = "image/svg+xml";
 const RESULT: &str = "result";
-const INSTRUCTIONS: &str = "Electronic vouchers for Ecuador's SRI, issued by the configured \
+const INSTRUCTIONS: &str = "Two kinds of work with the user's own electronic signature.\n\n\
+    Electronic vouchers for Ecuador's SRI, issued by the configured \
     issuer: invoices, credit and debit notes, purchase settlements, remission guides and \
     withholdings. Every voucher starts as a draft that comes with a printed preview (a PDF path) \
     to show the user. What one voucher says besides, such as an order number, goes with its draft; \
-    what every voucher says is kept once with keep_extra_field. Issue a draft only after the user approves that preview: an authorized \
+    what every voucher says is kept once with keep_extra_field. Issue a draft only after the user \
+    approves that preview: an authorized \
     voucher cannot be deleted, only offset by a credit note. A pending voucher is asked for again \
     with check_voucher. A number the SRI already has under another access key, because another \
     system issues from the same point, is passed over for the next free one, and the voucher's \
-    renumbered line tells the user so.";
+    renumbered line tells the user so.\n\n\
+    PDF documents, such as contracts, signed and checked for any country; they need no issuer. \
+    preview_pdf_signature signs nothing: it makes a PDF with the stamp in its place. Show it to \
+    the user, with the page and whose signature it is, and when it lists open_fields ask whether \
+    one of them is theirs. Call sign_pdf only after the user approves that very preview: a \
+    signature binds them to what the document says and cannot be taken back. The original is \
+    never changed. verify_pdf answers three things apart, to be told apart: integrity, whether the \
+    document is still what was signed; authority, whether who issued the certificate is one the \
+    user trusts, unknown not being a fault; and later_changes, what was added after each \
+    signature, where form_fields, annotations and content deserve the user's attention, and \
+    signatures are whoever else signed it, so tell the user every name. Whether a \
+    certificate was revoked is never asked, and saying so is part of the answer.";
 
 /// What a tool does to the book and whether it asks beyond this machine.
 #[derive(Clone, Copy)]
@@ -144,37 +159,66 @@ fn answered<T: Answer>(answer: Result<T, Broken>) -> CallToolResult {
     }
 }
 
-/// The server: the tools it offers and the desk that answers them.
+/// The server: the tools it offers and what answers them.
 struct Server {
     tools: ToolRouter<Self>,
     desk: Arc<OnceLock<Desk>>,
+    documents: Arc<OnceLock<Documents>>,
 }
 
-fn open_desk() -> Result<Desk, Broken> {
-    let settings = read_settings(|name| std::env::var(name).ok())?;
-    let (signature, password) = (settings.signature, settings.password);
-    Ok(Desk {
-        book: Book::new(settings.book),
-        registry: Box::new(SriRegistry::new(TIMEOUT)),
-        sri_for: Box::new(|environment| Box::new(SriWebServices::new(environment, TIMEOUT))),
-        signature: Box::new(move || read_credential(&signature, &password)),
-        clock: Box::new(Timestamp::now),
-        wait: Box::new(thread::sleep),
-    })
+/// What answers some of the tools, opened with the settings when the first of them is called.
+trait Office: Sized + Send + Sync + 'static {
+    fn open(settings: Settings) -> Result<Self, Broken>;
+    fn of(server: &Server) -> Arc<OnceLock<Self>>;
 }
 
-fn ready(desk: &OnceLock<Desk>) -> Result<&Desk, Broken> {
-    if let Some(desk) = desk.get() {
-        return Ok(desk);
+impl Office for Desk {
+    fn open(settings: Settings) -> Result<Self, Broken> {
+        let (book, signature) = settings.issuing()?;
+        Ok(Self {
+            book: Book::new(book),
+            registry: Box::new(SriRegistry::new(TIMEOUT)),
+            sri_for: Box::new(|environment| Box::new(SriWebServices::new(environment, TIMEOUT))),
+            signature: Box::new(move || read_credential(&signature.path, &signature.password)),
+            clock: Box::new(Timestamp::now),
+            wait: Box::new(thread::sleep),
+        })
     }
-    let opened = open_desk()?;
-    Ok(desk.get_or_init(|| opened))
+
+    fn of(server: &Server) -> Arc<OnceLock<Self>> {
+        server.desk.clone()
+    }
 }
 
-fn run<A: DeserializeOwned, T: Answer>(
-    desk: &OnceLock<Desk>,
+impl Office for Documents {
+    fn open(settings: Settings) -> Result<Self, Broken> {
+        Ok(Self {
+            timestamps: settings.timestamps.clone(),
+            signature: Box::new(move || {
+                let signature = settings.signing()?;
+                Ok(read_credential(&signature.path, &signature.password)?)
+            }),
+            clock: Box::new(ZonedDateTime::now),
+        })
+    }
+
+    fn of(server: &Server) -> Arc<OnceLock<Self>> {
+        server.documents.clone()
+    }
+}
+
+fn ready<O: Office>(office: &OnceLock<O>) -> Result<&O, Broken> {
+    if let Some(open) = office.get() {
+        return Ok(open);
+    }
+    let opened = O::open(read_settings(|name| std::env::var(name).ok()))?;
+    Ok(office.get_or_init(|| opened))
+}
+
+fn run<O: Office, A: DeserializeOwned, T: Answer>(
+    office: &OnceLock<O>,
     arguments: JsonObject,
-    act: fn(&Desk, A) -> Result<T, Broken>,
+    act: fn(&O, A) -> Result<T, Broken>,
 ) -> CallToolResult {
     let asked = serde_path_to_error::deserialize(Value::Object(arguments)).map_err(|broken| {
         refused(match broken.path().to_string().as_str() {
@@ -182,10 +226,39 @@ fn run<A: DeserializeOwned, T: Answer>(
             named => format!("{named} does not read: {}", broken.inner()),
         })
     });
-    answered(asked.and_then(|asked| act(ready(desk)?, asked)))
+    answered(asked.and_then(|asked| act(ready(office)?, asked)))
 }
 
-/// A tool of the desk: its arguments read, its work off the wire and its failures in words.
+/// A tool: its arguments read, its work off the wire and its failures in words.
+fn route<O, A, T>(
+    name: &'static str,
+    description: &'static str,
+    hints: Hints,
+    act: fn(&O, A) -> Result<T, Broken>,
+) -> ToolRoute<Server>
+where
+    O: Office,
+    A: DeserializeOwned + JsonSchema + 'static,
+    T: Answer + 'static,
+{
+    let asked = schema_for_input::<A>().unwrap_or_default();
+    let shown = Tool::new(name, description, asked)
+        .with_raw_output_schema(T::schema())
+        .with_annotations(hints.into());
+    ToolRoute::new_dyn(shown, move |context: ToolCallContext<'_, Server>| {
+        let office = O::of(context.service);
+        let arguments = context.arguments.unwrap_or_default();
+        async move {
+            tokio::task::spawn_blocking(move || run(&office, arguments, act))
+                .await
+                .map(CallToolResponse::from)
+                .map_err(|broken| ErrorData::internal_error(broken.to_string(), None))
+        }
+        .boxed()
+    })
+}
+
+/// A tool of the desk that issues vouchers.
 fn tool<A, T>(
     name: &'static str,
     description: &'static str,
@@ -196,21 +269,7 @@ where
     A: DeserializeOwned + JsonSchema + 'static,
     T: Answer + 'static,
 {
-    let asked = schema_for_input::<A>().unwrap_or_default();
-    let shown = Tool::new(name, description, asked)
-        .with_raw_output_schema(T::schema())
-        .with_annotations(hints.into());
-    ToolRoute::new_dyn(shown, move |context: ToolCallContext<'_, Server>| {
-        let desk = context.service.desk.clone();
-        let arguments = context.arguments.unwrap_or_default();
-        async move {
-            tokio::task::spawn_blocking(move || run(&desk, arguments, act))
-                .await
-                .map(CallToolResponse::from)
-                .map_err(|broken| ErrorData::internal_error(broken.to_string(), None))
-        }
-        .boxed()
-    })
+    route(name, description, hints, act)
 }
 
 fn one<T>(answer: Result<T, Broken>) -> Result<One<T>, Broken> {
@@ -428,6 +487,35 @@ fn tools() -> ToolRouter<Server> {
             READS,
             |desk, asked: Period| one(desk.sales(asked.since, asked.until)),
         ),
+        route::<Documents, _, _>(
+            "preview_pdf_signature",
+            "A PDF as it will look signed, saved beside it for the user to approve; it signs \
+             nothing.",
+            DRAFTS,
+            |documents, asked: PreviewPdf| {
+                let (document, request, password) = asked.request();
+                one(documents.preview(&document, &request, password.as_deref()))
+            },
+        ),
+        route::<Documents, _, _>(
+            "sign_pdf",
+            "The PDF of an approved preview signed with the user's signature (PAdES), in a new \
+             file.",
+            ISSUES,
+            |documents, asked: SignPdf| {
+                one(documents.sign(&asked.preview, asked.password.as_deref()))
+            },
+        ),
+        route::<Documents, _, _>(
+            "verify_pdf",
+            "A PDF's signatures: whose, when, whether the document is still what they signed and \
+             what changed since.",
+            READS,
+            |documents, asked: VerifyPdf| {
+                let password = asked.password.as_deref();
+                one(documents.verify(&asked.document, password, &asked.authorities))
+            },
+        ),
     ];
     let mut router = ToolRouter::new();
     for route in routes {
@@ -454,7 +542,7 @@ impl ServerHandler for Server {
 pub fn serve() -> Result<(), Box<dyn Error + Send + Sync>> {
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     runtime.block_on(async {
-        let server = Server { tools: tools(), desk: Arc::default() };
+        let server = Server { tools: tools(), desk: Arc::default(), documents: Arc::default() };
         if let Ok(service) = server.serve(stdio()).await {
             service.waiting().await?;
         }

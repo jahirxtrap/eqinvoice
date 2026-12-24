@@ -14,7 +14,7 @@ AUTHOR = "jahirtrap"
 REPOSITORY = "https://github.com/jahirxtrap/eqinvoice"
 PLUGIN = ROOT / "plugin"
 SERVER_ICON = ROOT / "crates" / "mcp" / "icon.svg"
-SETTINGS = ("EQINVOICE_BOOK", "EQINVOICE_P12", "EQINVOICE_P12_PASSWORD")
+SETTINGS = ("EQINVOICE_BOOK", "EQINVOICE_P12", "EQINVOICE_P12_PASSWORD", "EQINVOICE_TSA")
 LAUNCHER = "${CLAUDE_PLUGIN_ROOT}/launch.py"
 LINUX = "x86_64-unknown-linux-musl"
 

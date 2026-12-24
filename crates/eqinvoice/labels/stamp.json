@@ -1,0 +1,100 @@
+{
+  "en": {
+    "signed_by": "Electronically signed by",
+    "issuer": "Issuer:",
+    "reason": "Reason:",
+    "location": "Location:",
+    "preview": "PREVIEW, NOT SIGNED"
+  },
+  "es": {
+    "signed_by": "Firmado electrónicamente por",
+    "issuer": "Emisor:",
+    "reason": "Motivo:",
+    "location": "Lugar:",
+    "preview": "VISTA PREVIA, SIN FIRMAR"
+  },
+  "pt": {
+    "signed_by": "Assinado eletronicamente por",
+    "issuer": "Emissor:",
+    "reason": "Motivo:",
+    "location": "Local:",
+    "preview": "PRÉ-VISUALIZAÇÃO, SEM ASSINATURA"
+  },
+  "fr": {
+    "signed_by": "Signé électroniquement par",
+    "issuer": "Émetteur :",
+    "reason": "Motif :",
+    "location": "Lieu :",
+    "preview": "APERÇU, NON SIGNÉ"
+  },
+  "de": {
+    "signed_by": "Elektronisch unterschrieben von",
+    "issuer": "Aussteller:",
+    "reason": "Grund:",
+    "location": "Ort:",
+    "preview": "VORSCHAU, NICHT UNTERSCHRIEBEN"
+  },
+  "it": {
+    "signed_by": "Firmato elettronicamente da",
+    "issuer": "Emittente:",
+    "reason": "Motivo:",
+    "location": "Luogo:",
+    "preview": "ANTEPRIMA, NON FIRMATO"
+  },
+  "ca": {
+    "signed_by": "Signat electrònicament per",
+    "issuer": "Emissor:",
+    "reason": "Motiu:",
+    "location": "Lloc:",
+    "preview": "PREVISUALITZACIÓ, SENSE SIGNAR"
+  },
+  "nl": {
+    "signed_by": "Elektronisch ondertekend door",
+    "issuer": "Uitgever:",
+    "reason": "Reden:",
+    "location": "Plaats:",
+    "preview": "VOORBEELD, NIET ONDERTEKEND"
+  },
+  "pl": {
+    "signed_by": "Podpisano elektronicznie przez",
+    "issuer": "Wystawca:",
+    "reason": "Powód:",
+    "location": "Miejsce:",
+    "preview": "PODGLĄD, NIEPODPISANO"
+  },
+  "ro": {
+    "signed_by": "Semnat electronic de",
+    "issuer": "Emitent:",
+    "reason": "Motiv:",
+    "location": "Locul:",
+    "preview": "PREVIZUALIZARE, NESEMNAT"
+  },
+  "tr": {
+    "signed_by": "Elektronik olarak imzalayan",
+    "issuer": "Veren:",
+    "reason": "Neden:",
+    "location": "Yer:",
+    "preview": "ÖNİZLEME, İMZALANMADI"
+  },
+  "el": {
+    "signed_by": "Υπογράφηκε ηλεκτρονικά από",
+    "issuer": "Εκδότης:",
+    "reason": "Λόγος:",
+    "location": "Τόπος:",
+    "preview": "ΠΡΟΕΠΙΣΚΟΠΗΣΗ, ΧΩΡΙΣ ΥΠΟΓΡΑΦΗ"
+  },
+  "uk": {
+    "signed_by": "Підписано електронно:",
+    "issuer": "Видавець:",
+    "reason": "Причина:",
+    "location": "Місце:",
+    "preview": "ПОПЕРЕДНІЙ ПЕРЕГЛЯД, НЕ ПІДПИСАНО"
+  },
+  "ru": {
+    "signed_by": "Подписано электронно:",
+    "issuer": "Издатель:",
+    "reason": "Причина:",
+    "location": "Место:",
+    "preview": "ПРЕДВАРИТЕЛЬНЫЙ ПРОСМОТР, НЕ ПОДПИСАНО"
+  }
+}

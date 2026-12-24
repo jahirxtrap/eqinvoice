@@ -10,6 +10,8 @@ use crate::classes::{class, exception};
 const UNAVAILABLE: &str = "SriUnavailable";
 const INVALID: &str = "VoucherInvalid";
 const REFUSED: &str = "CredentialRefused";
+const UNSIGNABLE: &str = "PdfRefused";
+const UNSTAMPED: &str = "TimestampUnavailable";
 
 /// The exception Python raises for an error of the library.
 pub fn raised(py: Python<'_>, error: Error) -> PyErr {
@@ -21,6 +23,8 @@ pub fn raised(py: Python<'_>, error: Error) -> PyErr {
                 class(py, REFUSED)?.call1((problem.to_python(py)?, reason))?
             }
             Error::AssetInvalid(reason) => return Ok(PyValueError::new_err(reason.clone())),
+            Error::PdfRefused(reason) => class(py, UNSIGNABLE)?.call1((reason,))?,
+            Error::TimestampUnavailable(reason) => class(py, UNSTAMPED)?.call1((reason,))?,
         };
         Ok(PyErr::from_value(held))
     };
@@ -64,6 +68,18 @@ pub fn define_errors(module: &Bound<'_, PyModule>) -> PyResult<()> {
         INVALID,
         &py.get_type::<PyValueError>(),
         members("The voucher does not satisfy the SRI's rules, or the document holds none.")?,
+    )?;
+    exception(
+        module,
+        UNSIGNABLE,
+        &py.get_type::<PyValueError>(),
+        members("The PDF cannot be read, or cannot be signed as asked.")?,
+    )?;
+    exception(
+        module,
+        UNSTAMPED,
+        &runtime,
+        members("The timestamping authority gave no timestamp; it can be asked again.")?,
     )?;
     let refusal = members("The signature cannot sign, and problem says why.")?;
     let begin = wrap_pyfunction!(refuse, module)?;

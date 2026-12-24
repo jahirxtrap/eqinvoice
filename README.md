@@ -9,6 +9,10 @@ it as a **library** inside your own system, as an **MCP server** that lets an as
 preview, issue and follow one issuer's vouchers, or as the **Claude Code plugin** that sets that
 server up in one step.
 
+The same signature also signs **PDF documents**, such as contracts, in any country: a preview to
+approve, a PAdES signature, and the check of whoever signed a PDF. That part needs nothing of the
+SRI.
+
 <p align="center">
   <a href="https://pypi.org/project/eqinvoice/">PyPI</a> ·
   <a href="https://github.com/jahirxtrap/eqinvoice#library">Library</a> ·
@@ -48,6 +52,8 @@ Python 3.11 or newer on Linux, macOS or Windows, for x86-64 and ARM. The library
 - **Printed copy (RIDE)**: an A4 page or an 80 mm strip, with the SRI's full block of totals and the access key as a barcode (page) or a QR code (strip).
 - **Logo**: a picture, or a mark and a name drawn as vectors, set beside each other as a lockup.
 - **Labels**: the printed words are data. Spanish by default, as the SRI prints them; any file of the same shape replaces them.
+- **PDF signatures**: any PDF signed with a .p12 of any authority, with an RSA or an elliptic curve key, as PAdES (ETSI EN 319 142, baseline B, or T with a timestamping authority). The original's bytes and the signatures it already has stay as they are.
+- **PDF verification**: whose signatures a PDF has, whether the document is still what each one signed, what was added since, and whether their authority is one you trust.
 - **Simulation**: a simulated signature, SRI and registry that answer on the spot, for development and tests; the simulated SRI also returns a number sent under a second access key, as the real one does.
 
 ---
@@ -189,7 +195,9 @@ sequential belong to lotes only. The SRI must have authorized the issuer to send
 
 - **`SriUnavailable`**: the SRI could not be reached or failed on its side. Nothing is lost: send the same document again later.
 - **`VoucherInvalid`**: the voucher breaks the SRI's schema (the message names every reason), weighs more than the 320 KB the SRI takes, or the record holds no voucher. Fix the data; sending it would only be returned.
-- **`CredentialRefused`**: the signature cannot sign. `problem` says why: `missing`, `unreadable` (wrong password or not a .p12), `out_of_date`, `not_for_signing` (no certificate in it carries the digitalSignature key usage) or `not_the_issuers` (the certificate names RUCs and none is the issuer's; one that names none is left to the SRI).
+- **`CredentialRefused`**: the signature cannot sign. `problem` says why: `missing`, `unreadable` (wrong password or not a .p12), `out_of_date`, `not_for_signing` (no certificate in it is for signing or, for a voucher, none carries the digitalSignature key usage with an RSA key) or `not_the_issuers` (the certificate names RUCs and none is the issuer's; one that names none is left to the SRI).
+- **`PdfRefused`**: the PDF cannot be read, or cannot be signed as asked; the message says why.
+- **`TimestampUnavailable`**: the timestamping authority gave no timestamp. Nothing was signed: ask again, or sign without it.
 - **Turned down**: `answer.authorized` is false and `answer.messages` carry the SRI's codes and texts, as it wrote them.
 - **`ValueError`** from `render` or `read_labels`: a logo, its typeface or a labels file does not read or cannot be drawn, and the message names the file.
 
@@ -235,6 +243,37 @@ On the A4 page the logo goes above the issuer's box, in colour. On the strip it 
 
 `default_labels()` holds the Spanish words the SRI prints. To change them, copy `crates/eqinvoice/labels/es.json`, edit the values and pass `labels=read_labels(Path("labels.json"))` to `render`. The keys stay as they are.
 
+### PDF documents
+
+```python
+from datetime import datetime
+from pathlib import Path
+
+from eqinvoice import read_credential
+from eqinvoice.pdf import SignatureRequest, preview, sign_preview, verify
+
+credential = read_credential(Path("signature.p12"), "p12 password")
+now = datetime.now().astimezone()
+request = SignatureRequest(language="en", reason="I agree to the terms")
+
+shown = preview(Path("deal.pdf").read_bytes(), request, credential, now)
+Path("deal-preview.pdf").write_bytes(shown.document)      # show it, and wait for the approval
+
+signed = sign_preview(shown.document, credential, now)
+Path("deal-signed.pdf").write_bytes(signed)
+
+for signature in verify(signed, trusted=[Path("authority.pem").read_bytes()]):
+    print(signature.signer, signature.integrity, signature.authority, signature.later_changes)
+```
+
+- **Preview**: the PDF with the stamp in its place and a word across it saying it is not signed. It carries the original untouched, and `sign_preview` signs that original only if the preview is still the one that was made, with the same signature. `sign` does it in one step, for a system with its own approval.
+- **The stamp**: a QR code beside the signer's name as the certificate writes it, the instant with its offset, and the reason and the place only if they are given. The code reads as the same words and the certificate's issuer. It is there to be read, not to prove anything: the proof is the signature inside the file. `qr=False` leaves the words alone, and so does a place too small for a code that reads. It goes to the last page's lower right corner, above any other, or to the `page`, `x_mm`, `y_mm` and `width_mm` asked for, measured on the page as it is seen. `visible=False` leaves it out.
+- **Its words**: `language` takes one of `stamp_languages()`; `words=StampWords(...)` writes them in any other. Its font has the Latin, Greek and Cyrillic letters; `font` names a file for another script, such as Chinese. Scripts whose letters join or change order (Arabic, Hebrew, those of India and others) are refused with that reason, and sign with no stamp.
+- **Fields**: a signature field the document came with is signed in its own place with `field="Client"`; `open_fields` lists those left.
+- **Timestamp**: `timestamps=TimestampAuthority("https://...")` asks an RFC 3161 service for the proof of when it was signed. If it does not answer, nothing is signed.
+- **What is refused**: a certificate out of date, a PDF whose author certified it against that change, one whose restrictions ask for the owner's `password`, an XFA form and a damaged file, each with its reason.
+- **Verification**: `integrity` says whether the document is what was signed (`intact`, `altered`, or `unsupported` for a format or an algorithm this does not check). `authority` is another matter: `trusted` when the certificate goes up to one of the certificates in `trusted`, of any country, and `unknown` otherwise. `later_changes` tells what was added after a signature: more `signatures`, `form_fields`, `annotations`, `tags` for assistive readers, or `content`. A signature with its later changes is still `intact`, so look at both. Whether a certificate was revoked is not asked: the answer comes from the file alone.
+
 ---
 
 ## Claude Code plugin
@@ -250,11 +289,11 @@ claude plugin marketplace add jahirxtrap/eqinvoice
 claude plugin install eqinvoice@eqinvoice
 ```
 
-On enabling it, Claude Code asks for the book folder, the .p12 signature and its password; the password goes to the system's secure storage. The plugin starts the [MCP server](https://github.com/jahirxtrap/eqinvoice#mcp-server) as a single binary: the first start fetches the one for your system from the version's release and checks it against its `SHA256SUMS`, and later ones are immediate. It needs [uv](https://docs.astral.sh/uv/), which runs that launcher. Its tools show up as `mcp__plugin_eqinvoice_eqinvoice__*`.
+On enabling it, Claude Code asks for the .p12 signature and its password, which goes to the system's secure storage. The book folder is only for issuing vouchers in Ecuador, and a timestamping authority only for who has one; both can stay blank. The plugin starts the [MCP server](https://github.com/jahirxtrap/eqinvoice#mcp-server) as a single binary: the first start fetches the one for your system from the version's release and checks it against its `SHA256SUMS`, and later ones are immediate. It needs [uv](https://docs.astral.sh/uv/), which runs that launcher. Its tools show up as `mcp__plugin_eqinvoice_eqinvoice__*`.
 
 ## MCP server
 
-`eqinvoice-mcp` serves one issuer over stdio. It keeps everything in a folder, the book, and signs with the issuer's .p12. Without the plugin, register it by hand:
+`eqinvoice-mcp` serves one issuer over stdio. It keeps everything in a folder, the book, and signs with the issuer's .p12. To sign PDFs alone it takes the .p12 and no book. Without the plugin, register it by hand:
 
 ```bash
 claude mcp add --scope user eqinvoice \
@@ -271,6 +310,7 @@ claude mcp add --scope user eqinvoice \
 - **Issuing**: `issue_draft` numbers the draft, signs it, sends it and files it as the SRI leaves it: `authorized` (with its record and its printed copy), `refused` (with the SRI's messages) or `pending`, which `check_voucher` asks for again.
 - **Numbering**: each environment, kind, establishment and point numbers its own series, and a number is taken for good once a voucher is signed with it.
 - **A number already taken**: when the SRI already has a number under another access key, `issue_draft` and `check_voucher` move the voucher to the book's next free number, sign it again and send it, up to 10 times; the book keeps each taken number with the SRI's word (`taken.json`), and the voucher's `renumbered` line says which numbers it passed over. Past that, nothing goes out and the draft stays.
+- **PDF documents**: `preview_pdf_signature` saves `deal-preview.pdf` beside `deal.pdf` and signs nothing. Once the user approves it, `sign_pdf` signs that preview into `deal-signed.pdf` and removes it. No file of yours is ever written over: the original stays as it was, and a taken name gets a number. `verify_pdf` reads any signed PDF and needs no signature of one's own.
 
 <details>
 <summary><b>Tools</b></summary>
@@ -293,6 +333,9 @@ claude mcp add --scope user eqinvoice \
 | `list_vouchers` | Every voucher numbered in the current environment |
 | `check_voucher` | A pending voucher sent again and asked for |
 | `summarize_sales` | A period's authorized sales per IVA rate, ready for the IVA declaration, and the vouchers still pending in it |
+| `preview_pdf_signature` | A PDF as it will look signed, for the user to approve |
+| `sign_pdf` | The PDF of an approved preview, signed in a new file |
+| `verify_pdf` | Whose signatures a PDF has, whether it is still what they signed and what changed since |
 
 </details>
 
@@ -315,9 +358,10 @@ claude mcp add --scope user eqinvoice \
 
 | Variable | What it does |
 |---|---|
-| `EQINVOICE_BOOK` | The folder the server keeps the book in |
-| `EQINVOICE_P12` | The issuer's .p12 signature |
+| `EQINVOICE_P12` | The .p12 signature, the issuer's own for vouchers |
 | `EQINVOICE_P12_PASSWORD` | Its password |
+| `EQINVOICE_BOOK` | The folder the server keeps the book in; only the vouchers need it |
+| `EQINVOICE_TSA` | Optional: the address of an RFC 3161 timestamping authority for the PDFs signed, as in `https://user:password@tsa.example` when it asks for them |
 
 </details>
 
@@ -358,4 +402,4 @@ A tag (`2.0.0`) publishes the wheels of every system to PyPI, taking what an ear
 
 ## License
 
-MIT, see [LICENSE](https://github.com/jahirxtrap/eqinvoice/blob/master/LICENSE). The test fixtures keep their own licenses beside them: the Plus Jakarta Sans font (OFL) and the signed examples of [ec-sri-invoice-signer](https://github.com/bryancalisto/ec-sri-invoice-signer) (MIT).
+MIT, see [LICENSE](https://github.com/jahirxtrap/eqinvoice/blob/master/LICENSE). The stamps' font, Noto Sans, keeps its own (OFL), beside it in `crates/eqinvoice/fonts`. The test fixtures keep their own licenses beside them: the Plus Jakarta Sans font (OFL) and the signed examples of [ec-sri-invoice-signer](https://github.com/bryancalisto/ec-sri-invoice-signer) (MIT).

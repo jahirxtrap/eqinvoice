@@ -1,5 +1,6 @@
 mod book;
 mod desk;
+mod documents;
 mod errors;
 mod model;
 mod requests;

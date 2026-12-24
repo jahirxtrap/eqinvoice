@@ -5,7 +5,7 @@ description = "Every electronic voucher of Ecuador's SRI, from invoices to withh
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
-license-files = ["LICENSE"]
+license-files = ["LICENSE", "crates/eqinvoice/fonts/OFL.txt"]
 authors = [{ name = "jahirtrap" }]
 keywords = [
     "ecuador",
@@ -15,6 +15,8 @@ keywords = [
     "comprobante de retencion",
     "guia de remision",
     "xades",
+    "pades",
+    "pdf signature",
     "mcp",
 ]
 classifiers = [
@@ -39,6 +41,7 @@ mcp = []
 dev = [
     "maturin>=1.16",
     "mypy>=2.4.1",
+    "pyhanko>=0.38.2",
     "pytest>=9.2",
     "ruff>=0.17.5",
 ]
@@ -73,6 +76,10 @@ warn_redundant_casts = true
 warn_unused_ignores = true
 warn_unreachable = true
 check_untyped_defs = true
+
+[[tool.mypy.overrides]]
+module = "asn1crypto.*"
+ignore_missing_imports = true
 
 [tool.ruff]
 line-length = 100

@@ -2,6 +2,9 @@ use jiff::Timestamp;
 use x509_parser::asn1_rs::{Any, Oid, ToDer};
 use x509_parser::prelude::{FromDer, X509Certificate, X509Name};
 
+#[cfg(feature = "schema")]
+use crate::shapes::Instant;
+
 const RFC2253_KEYWORDS: &[(&str, &str)] = &[
     ("2.5.4.3", "CN"),
     ("2.5.4.6", "C"),
@@ -20,6 +23,10 @@ const UTF8_STRING: u8 = 0x0C;
 const BMP_STRING: u8 = 0x1E;
 const LATIN_STRINGS: [u8; 4] = [0x13, 0x14, 0x16, 0x1B];
 const COMMON_NAME: &str = "2.5.4.3";
+const SURNAME: &str = "2.5.4.4";
+const SERIAL_NUMBER: &str = "2.5.4.5";
+const ORGANIZATION: &str = "2.5.4.10";
+const GIVEN_NAME: &str = "2.5.4.42";
 const ORGANIZATION_IDENTIFIER: &str = "2.5.4.97";
 const TAXPAYER_PREFIX: &str = "TINEC-";
 const COMPANY_PREFIX: &str = "VATEC-";
@@ -52,12 +59,50 @@ pub struct SignatureDetails {
     pub rucs: Vec<String>,
 }
 
+/// Whose a certificate is, from any authority of any country.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct Signer {
+    pub name: String,
+    pub identification: Option<String>,
+    pub organization: Option<String>,
+    pub issuer: String,
+    pub serial: String,
+    #[cfg_attr(feature = "schema", schemars(with = "Instant"))]
+    pub valid_from: Timestamp,
+    #[cfg_attr(feature = "schema", schemars(with = "Instant"))]
+    pub valid_until: Timestamp,
+}
+
+impl Signer {
+    pub(crate) fn read(der: &[u8]) -> Option<Self> {
+        let (_, certificate) = X509Certificate::from_der(der).ok()?;
+        let first = |oid| texts(certificate.subject(), oid).into_iter().next();
+        let person = || {
+            let parts: Vec<_> = [GIVEN_NAME, SURNAME].into_iter().filter_map(first).collect();
+            (!parts.is_empty()).then(|| parts.join(" "))
+        };
+        let organization = first(ORGANIZATION);
+        let name = first(COMMON_NAME).or_else(person).or_else(|| organization.clone());
+        Some(Self {
+            name: name.unwrap_or_else(|| rfc2253(certificate.subject())),
+            identification: first(SERIAL_NUMBER),
+            organization,
+            issuer: shown(certificate.issuer()),
+            serial: certificate.tbs_certificate.serial.to_string(),
+            valid_from: instant(certificate.validity().not_before.timestamp()),
+            valid_until: instant(certificate.validity().not_after.timestamp()),
+        })
+    }
+}
+
 /// What signing needs to know of a certificate.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Facts {
     pub details: SignatureDetails,
     pub issuer_name: String,
     pub signs: bool,
+    pub commits: bool,
 }
 
 struct Attribute {
@@ -201,7 +246,8 @@ impl Facts {
                 rucs: rucs(&certificate),
             },
             issuer_name: rfc2253(certificate.issuer()),
-            signs: usage.is_none_or(|usage| usage.value.digital_signature()),
+            signs: usage.as_ref().is_none_or(|usage| usage.value.digital_signature()),
+            commits: usage.as_ref().is_none_or(|usage| usage.value.non_repudiation()),
         })
     }
 }

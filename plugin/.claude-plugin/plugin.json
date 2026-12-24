@@ -1,7 +1,7 @@
 {
   "name": "eqinvoice",
   "version": "2.1.0",
-  "description": "Every electronic voucher of Ecuador's SRI, from invoices and credit or debit notes to purchase settlements, remission guides and withholdings: parties looked up in the SRI's registry, drafts with a printed preview, then signed, sent, authorized and filed with their PDF.",
+  "description": "Every electronic voucher of Ecuador's SRI, from invoices and credit or debit notes to purchase settlements, remission guides and withholdings: parties looked up in the SRI's registry, drafts with a printed preview, then signed, sent, authorized and filed with their PDF. And contracts or any other PDF signed with the same signature, for any country, and checked.",
   "author": {
     "name": "jahirtrap",
     "url": "https://github.com/jahirxtrap"
@@ -10,18 +10,12 @@
   "repository": "https://github.com/jahirxtrap/eqinvoice",
   "license": "MIT",
   "icon": "./assets/icon.svg",
-  "keywords": ["mcp", "invoices", "ecuador", "sri"],
+  "keywords": ["mcp", "invoices", "ecuador", "sri", "pdf", "electronic-signature"],
   "userConfig": {
-    "book": {
-      "type": "directory",
-      "title": "Book folder",
-      "description": "Where EQinvoice keeps the issuer, its clients, its drafts and every voucher it issues",
-      "required": true
-    },
     "signature": {
       "type": "file",
       "title": "Signature (.p12)",
-      "description": "The issuer's electronic signature, as a .p12 file",
+      "description": "Your electronic signature, as a .p12 file from any authority",
       "required": true
     },
     "signature_password": {
@@ -29,6 +23,19 @@
       "title": "Signature password",
       "description": "The password of the .p12 signature",
       "required": true,
+      "sensitive": true
+    },
+    "book": {
+      "type": "directory",
+      "title": "Book folder",
+      "description": "Only to invoice in Ecuador: where EQinvoice keeps the issuer, its clients, its drafts and every voucher it issues",
+      "required": false
+    },
+    "timestamps": {
+      "type": "string",
+      "title": "Timestamping authority",
+      "description": "Only if you have one: the address of an RFC 3161 service that says when each PDF was signed, with its user and password inside if it asks for them",
+      "required": false,
       "sensitive": true
     }
   }

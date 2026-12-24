@@ -1,12 +1,10 @@
-use std::io::Write;
 use std::sync::Arc;
 
-use flate2::Compression;
-use flate2::write::ZlibEncoder;
 use pdf_writer::{Content, Filter, Finish, Name, Pdf, Rect, Ref, Str, TextStr};
 
 use super::font::{BOLD, REGULAR, encoded};
-use super::logo::{Picture, Typeface};
+use super::logo::Picture;
+use crate::drawing::{Typeface, deflated};
 
 const REGULAR_FONT: Name = Name(b"F1");
 const BOLD_FONT: Name = Name(b"F2");
@@ -331,12 +329,4 @@ pub(super) fn rounded(
         Segment::Curve((left, bottom + down), (left + down, bottom), (left + below, bottom)),
         Segment::Close,
     ]
-}
-
-pub(super) fn deflated(data: &[u8]) -> Vec<u8> {
-    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
-    encoder
-        .write_all(data)
-        .and_then(|()| encoder.finish())
-        .expect("writing to memory does not fail")
 }
